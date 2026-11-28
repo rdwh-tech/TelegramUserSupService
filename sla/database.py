@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
@@ -24,3 +25,9 @@ async def analytics_transaction(engine: AsyncEngine) -> AsyncIterator[AsyncConne
         # LOCAL restores the login role when the transaction ends.
         await connection.execute(text("SET LOCAL ROLE analytics_svc"))
         yield connection
+
+
+def company_transaction(
+    engine: AsyncEngine, company_id: UUID
+) -> AbstractAsyncContextManager[AsyncConnection]:
+    raise NotImplementedError

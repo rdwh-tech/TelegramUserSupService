@@ -1,5 +1,6 @@
 import asyncio
 import os
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,7 +8,7 @@ from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
-from database import analytics_transaction, create_db_engine
+from database import analytics_transaction, company_transaction, create_db_engine
 from main import Settings, create_app
 
 
@@ -65,3 +66,48 @@ def test_database_login_failure_does_not_fail_health(database_dsn: str) -> None:
     assert readiness.status_code == 503
     assert readiness.json() == {"status": "not_ready"}
     assert health.status_code == 200
+
+
+def test_company_context_is_isolated_on_reused_connection(database_dsn: str) -> None:
+    first_company = UUID("00000000-0000-0000-0000-000000000001")
+    second_company = UUID("00000000-0000-0000-0000-000000000002")
+    select_companies = text("SELECT company_id FROM sla_test.schedules")
+    select_backend_pid = text("SELECT pg_backend_pid()")
+
+    async def check_isolation() -> None:
+        engine = create_db_engine(database_dsn)
+        try:
+            async with company_transaction(engine, first_company) as connection:
+                original_pid = await connection.scalar(select_backend_pid)
+                assert (await connection.scalars(select_companies)).all() == [first_company]
+
+            async with analytics_transaction(engine) as connection:
+                assert await connection.scalar(select_backend_pid) == original_pid
+                assert (await connection.scalars(select_companies)).all() == []
+
+            with pytest.raises(RuntimeError, match="cancel this transaction"):
+                async with company_transaction(engine, second_company) as connection:
+                    assert await connection.scalar(select_backend_pid) == original_pid
+                    assert (await connection.scalars(select_companies)).all() == [second_company]
+                    raise RuntimeError("cancel this transaction")
+
+            async with analytics_transaction(engine) as connection:
+                assert await connection.scalar(select_backend_pid) == original_pid
+                assert (await connection.scalars(select_companies)).all() == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_isolation())
+
+
+def test_company_context_rejects_an_empty_company_id(database_dsn: str) -> None:
+    async def check_validation() -> None:
+        engine = create_db_engine(database_dsn)
+        try:
+            with pytest.raises(ValueError, match="company_id"):
+                async with company_transaction(engine, UUID(int=0)):
+                    pytest.fail("an empty company ID must be rejected before querying")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_validation())
