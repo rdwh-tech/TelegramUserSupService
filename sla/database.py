@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 from sqlalchemy import text
@@ -27,7 +27,17 @@ async def analytics_transaction(engine: AsyncEngine) -> AsyncIterator[AsyncConne
         yield connection
 
 
-def company_transaction(
+@asynccontextmanager
+async def company_transaction(
     engine: AsyncEngine, company_id: UUID
-) -> AbstractAsyncContextManager[AsyncConnection]:
-    raise NotImplementedError
+) -> AsyncIterator[AsyncConnection]:
+    """Apply the company context only for the lifetime of the transaction."""
+    if company_id.int == 0:
+        raise ValueError("company_id must not be empty")
+
+    async with analytics_transaction(engine) as connection:
+        await connection.execute(
+            text("SELECT set_config('app.current_company_id', :company_id, true)"),
+            {"company_id": str(company_id)},
+        )
+        yield connection
