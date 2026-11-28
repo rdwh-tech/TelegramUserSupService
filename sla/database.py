@@ -1,11 +1,26 @@
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 
 def create_db_engine(dsn: str) -> AsyncEngine:
-    raise NotImplementedError
+    try:
+        url = make_url(dsn)
+    except ArgumentError:
+        raise ValueError("SLA_DB_DSN must be a PostgreSQL URL") from None
+    if url.drivername not in {"postgresql", "postgresql+psycopg"}:
+        raise ValueError("SLA_DB_DSN must use PostgreSQL with psycopg")
+
+    return create_async_engine(url.set(drivername="postgresql+psycopg"), pool_pre_ping=True)
 
 
-def analytics_transaction(engine: AsyncEngine) -> AbstractAsyncContextManager[AsyncConnection]:
-    raise NotImplementedError
+@asynccontextmanager
+async def analytics_transaction(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
+    async with engine.begin() as connection:
+        # LOCAL restores the login role when the transaction ends.
+        await connection.execute(text("SET LOCAL ROLE analytics_svc"))
+        yield connection
