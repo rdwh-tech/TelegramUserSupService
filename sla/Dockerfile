@@ -10,7 +10,9 @@ COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt \
     && python -m pip check
 
-COPY main.py log_format.py ./
+COPY main.py log_format.py database.py ./
+COPY alembic.ini ./
+COPY migrations/ migrations/
 
 EXPOSE 8090
 CMD ["python", "-m", "main"]

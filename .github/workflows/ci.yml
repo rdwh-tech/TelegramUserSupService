@@ -169,6 +169,18 @@ jobs:
     defaults:
       run:
         working-directory: sla
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_PASSWORD: sla-test-admin
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - uses: actions/checkout@v4
@@ -190,7 +202,15 @@ jobs:
       - name: Lint SLA code
         run: python -m ruff check .
 
+      - name: Prepare SLA test database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < tests/fixtures/postgres.sql
+
       - name: Run SLA tests
+        env:
+          SLA_TEST_DB_DSN: postgresql://sla_test:sla-test-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
         run: python -m pytest
 
       - name: Check SLA startup in Docker
