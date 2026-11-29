@@ -1,3 +1,4 @@
+alembic==1.20.1
 fastapi==0.121.3
 psycopg[binary]==3.3.8
 pydantic==2.12.5
