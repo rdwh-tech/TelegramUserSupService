@@ -23,6 +23,10 @@ def upgrade() -> None:
     )
     op.execute("ALTER TABLE analytics.response_times ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE analytics.response_times FORCE ROW LEVEL SECURITY")
+    op.execute("""
+        CREATE POLICY tenant_isolation ON analytics.response_times
+        USING (company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid)
+    """)
 
 
 def downgrade() -> None:
