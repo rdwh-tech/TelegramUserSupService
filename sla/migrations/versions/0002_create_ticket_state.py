@@ -41,6 +41,19 @@ def upgrade() -> None:
         CREATE POLICY tenant_isolation ON analytics.ticket_state
         USING (company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid)
     """)
+    op.create_index(
+        "ix_ticket_state_next_check_at",
+        "ticket_state",
+        ["next_check_at"],
+        schema="analytics",
+        postgresql_where=sa.text("next_check_at IS NOT NULL"),
+    )
+    op.create_index(
+        "ix_ticket_state_company_status",
+        "ticket_state",
+        ["company_id", "status"],
+        schema="analytics",
+    )
 
 
 def downgrade() -> None:
