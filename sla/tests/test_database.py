@@ -526,3 +526,94 @@ def test_response_times_isolate_company_reads_and_writes(migrated_database_dsn: 
             await engine.dispose()
 
     asyncio.run(check_isolation())
+
+
+INSERT_SYNC_MARKER = text("INSERT INTO analytics.sync_state (key, value) VALUES (:key, :value)")
+SELECT_SYNC_MARKER = text("SELECT value FROM analytics.sync_state WHERE key = :key")
+
+
+def test_sync_state_returns_no_checkpoint_for_new_job(migrated_database_dsn: str) -> None:
+    async def check_missing_checkpoint() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        try:
+            async with analytics_transaction(engine) as connection:
+                assert await connection.scalar(SELECT_SYNC_MARKER, {"key": str(uuid4())}) is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_missing_checkpoint())
+
+
+def test_sync_state_persists_updated_checkpoint_for_one_job(migrated_database_dsn: str) -> None:
+    async def check_update() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        job_key = f"tickets_watermark_{uuid4()}"
+        other_job_key = f"other_watermark_{uuid4()}"
+        initial = datetime(2026, 11, 27, 6, tzinfo=UTC)
+        latest = initial + timedelta(minutes=30)
+        try:
+            async with analytics_transaction(engine) as connection:
+                await connection.execute(
+                    INSERT_SYNC_MARKER, {"key": job_key, "value": initial}
+                )
+                await connection.execute(
+                    INSERT_SYNC_MARKER, {"key": other_job_key, "value": initial}
+                )
+
+            async with analytics_transaction(engine) as connection:
+                assert await connection.scalar(SELECT_SYNC_MARKER, {"key": job_key}) == initial
+                await connection.execute(
+                    text("UPDATE analytics.sync_state SET value = :value WHERE key = :key"),
+                    {"key": job_key, "value": latest},
+                )
+
+            async with analytics_transaction(engine) as connection:
+                stored = await connection.scalar(SELECT_SYNC_MARKER, {"key": job_key})
+                assert stored == latest
+                assert stored.utcoffset() is not None
+                assert await connection.scalar(SELECT_SYNC_MARKER, {"key": other_job_key}) == initial
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_update())
+
+
+@pytest.mark.parametrize(("invalid_field", "sqlstate"), [("key", "23505"), ("value", "23502")])
+def test_sync_state_enforces_unique_keys_and_non_null_times(
+    migrated_database_dsn: str, invalid_field: str, sqlstate: str
+) -> None:
+    async def check_constraints() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        watermark = datetime(2026, 11, 27, 6, tzinfo=UTC)
+        key = str(uuid4())
+        original = {"key": key, "value": watermark}
+        try:
+            async with analytics_transaction(engine) as connection:
+                await connection.execute(INSERT_SYNC_MARKER, original)
+
+            invalid = original if invalid_field == "key" else {"key": str(uuid4()), "value": None}
+            with pytest.raises(IntegrityError) as error:
+                async with analytics_transaction(engine) as connection:
+                    await connection.execute(INSERT_SYNC_MARKER, invalid)
+            assert error.value.orig.sqlstate == sqlstate
+
+            async with analytics_transaction(engine) as connection:
+                assert await connection.scalar(SELECT_SYNC_MARKER, {"key": key}) == watermark
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_constraints())
+
+
+def test_sync_state_requires_switching_to_analytics_role(migrated_database_dsn: str) -> None:
+    async def check_login_access() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        try:
+            with pytest.raises(DBAPIError) as error:
+                async with engine.connect() as connection:
+                    await connection.execute(SELECT_SYNC_MARKER, {"key": str(uuid4())})
+            assert error.value.orig.sqlstate == "42501"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_login_access())
