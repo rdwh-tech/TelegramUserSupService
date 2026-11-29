@@ -37,6 +37,10 @@ def upgrade() -> None:
     )
     op.execute("ALTER TABLE analytics.ticket_state ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE analytics.ticket_state FORCE ROW LEVEL SECURITY")
+    op.execute("""
+        CREATE POLICY tenant_isolation ON analytics.ticket_state
+        USING (company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid)
+    """)
 
 
 def downgrade() -> None:
