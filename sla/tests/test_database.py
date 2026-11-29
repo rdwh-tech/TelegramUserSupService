@@ -1,6 +1,7 @@
 import asyncio
 import os
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -393,3 +394,135 @@ def test_ticket_state_rejects_changing_the_owning_company(migrated_database_dsn:
             await engine.dispose()
 
     asyncio.run(check_update_policy())
+
+
+INSERT_RESPONSE_WAIT = text("""
+    INSERT INTO analytics.response_times (company_id, ticket_id, client_message_id, client_message_at)
+    VALUES (:company_id, :ticket_id, :client_message_id, :client_message_at)
+    RETURNING id
+""")
+
+
+def response_wait_data(company_id: UUID) -> dict[str, UUID | datetime | None]:
+    return {
+        "company_id": company_id,
+        "ticket_id": uuid4(),
+        "client_message_id": uuid4(),
+        "client_message_at": datetime(2026, 11, 27, 9, tzinfo=UTC),
+    }
+
+
+def test_response_times_store_separate_unanswered_messages(migrated_database_dsn: str) -> None:
+    async def check_pending() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        message = response_wait_data(company_id)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                first = await connection.scalar(INSERT_RESPONSE_WAIT, message)
+                second = await connection.scalar(
+                    INSERT_RESPONSE_WAIT, {**message, "client_message_id": uuid4()}
+                )
+                assert isinstance(first, int)
+                assert isinstance(second, int)
+                assert second > first
+
+                result = await connection.execute(
+                    text("""
+                        SELECT client_message_at, answered_at, wait_minutes
+                        FROM analytics.response_times WHERE ticket_id = :ticket_id ORDER BY id
+                    """),
+                    {"ticket_id": message["ticket_id"]},
+                )
+                assert result.all() == [(message["client_message_at"], None, None)] * 2
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_pending())
+
+
+@pytest.mark.parametrize("wait_minutes", [Decimal("0.00"), Decimal("12.25")])
+def test_response_times_preserve_answer_and_working_minutes(
+    migrated_database_dsn: str, wait_minutes: Decimal
+) -> None:
+    async def check_response() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        message = response_wait_data(company_id)
+        answered_at = datetime(2026, 11, 27, 9, 12, 15, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                row_id = await connection.scalar(INSERT_RESPONSE_WAIT, message)
+
+            async with company_transaction(engine, company_id) as connection:
+                await connection.execute(
+                    text("""
+                        UPDATE analytics.response_times
+                        SET answered_at = :answered_at, wait_minutes = :wait_minutes
+                        WHERE id = :id
+                    """),
+                    {"id": row_id, "answered_at": answered_at, "wait_minutes": wait_minutes},
+                )
+
+            async with company_transaction(engine, company_id) as connection:
+                result = await connection.execute(
+                    text("SELECT answered_at, wait_minutes FROM analytics.response_times WHERE id = :id"),
+                    {"id": row_id},
+                )
+                answer_time, duration = result.one()
+                assert answer_time == answered_at
+                assert isinstance(duration, Decimal)
+                assert duration == wait_minutes
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_response())
+
+
+@pytest.mark.parametrize("column", ["ticket_id", "client_message_id", "client_message_at"])
+def test_response_times_require_message_metadata(
+    migrated_database_dsn: str, column: str
+) -> None:
+    async def check_required_column() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        message = response_wait_data(company_id)
+        message[column] = None
+        try:
+            with pytest.raises(IntegrityError) as error:
+                async with company_transaction(engine, company_id) as connection:
+                    await connection.execute(INSERT_RESPONSE_WAIT, message)
+            assert error.value.orig.sqlstate == "23502"
+            assert error.value.orig.diag.column_name == column
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_required_column())
+
+
+def test_response_times_isolate_company_reads_and_writes(migrated_database_dsn: str) -> None:
+    async def check_isolation() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_a, company_b = uuid4(), uuid4()
+        try:
+            async with company_transaction(engine, company_a) as connection:
+                await connection.execute(INSERT_RESPONSE_WAIT, response_wait_data(company_a))
+            async with company_transaction(engine, company_b) as connection:
+                await connection.execute(INSERT_RESPONSE_WAIT, response_wait_data(company_b))
+
+            select_companies = text("SELECT company_id FROM analytics.response_times")
+            async with company_transaction(engine, company_a) as connection:
+                assert (await connection.scalars(select_companies)).all() == [company_a]
+            async with company_transaction(engine, company_b) as connection:
+                assert (await connection.scalars(select_companies)).all() == [company_b]
+            async with analytics_transaction(engine) as connection:
+                assert (await connection.scalars(select_companies)).all() == []
+
+            with pytest.raises(DBAPIError) as error:
+                async with company_transaction(engine, company_a) as connection:
+                    await connection.execute(INSERT_RESPONSE_WAIT, response_wait_data(company_b))
+            assert error.value.orig.sqlstate == "42501"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_isolation())
