@@ -1,5 +1,6 @@
 import asyncio
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -11,7 +12,8 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
 from main import Settings, create_app
@@ -180,3 +182,214 @@ def test_processed_event_ids_cannot_be_inserted_twice(migrated_database_dsn: str
             await engine.dispose()
 
     asyncio.run(check_unique_event())
+
+
+async def insert_ticket_state(
+    connection: AsyncConnection,
+    company_id: UUID,
+    started_at: datetime,
+    next_check_at: datetime | None = None,
+    *,
+    ticket_id: UUID | None = None,
+) -> UUID:
+    ticket_id = ticket_id if ticket_id is not None else uuid4()
+    await connection.execute(
+        text("""
+            INSERT INTO analytics.ticket_state (
+                ticket_id, company_id, status, escalation_level, cycle_started_at,
+                policy, schedule, last_status_event_at, next_check_at
+            ) VALUES (
+                :ticket_id, :company_id, 'new', 'l1', :started_at,
+                '{"frt_limit_minutes": 15}', '{"timezone": "Europe/Moscow"}',
+                :started_at, :next_check_at
+            )
+        """),
+        {
+            "ticket_id": ticket_id,
+            "company_id": company_id,
+            "started_at": started_at,
+            "next_check_at": next_check_at,
+        },
+    )
+    return ticket_id
+
+
+def test_ticket_state_preserves_snapshots_and_unset_timers(migrated_database_dsn: str) -> None:
+    async def check_state() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        started_at = datetime(2026, 11, 27, 6, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, started_at)
+                row = await connection.execute(
+                    text("""
+                        SELECT cycle_started_at, policy, schedule, frt_deadline, ttr_deadline,
+                               frt_breach_notified, ttr_breach_notified, next_check_at, updated_at
+                        FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                    """),
+                    {"ticket_id": ticket_id},
+                )
+                state = row.mappings().one()
+                assert state["cycle_started_at"] == started_at
+                assert state["policy"] == {"frt_limit_minutes": 15}
+                assert state["schedule"] == {"timezone": "Europe/Moscow"}
+                assert state["frt_deadline"] is None
+                assert state["ttr_deadline"] is None
+                assert state["next_check_at"] is None
+                assert state["frt_breach_notified"] is False
+                assert state["ttr_breach_notified"] is False
+                assert state["updated_at"].utcoffset() is not None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_state())
+
+
+def test_ticket_state_isolates_companies_even_for_table_owner(migrated_database_dsn: str) -> None:
+    async def check_isolation() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        first_company, second_company = uuid4(), uuid4()
+        started_at = datetime(2026, 11, 27, 6, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, first_company) as connection:
+                first_ticket = await insert_ticket_state(connection, first_company, started_at)
+            async with company_transaction(engine, second_company) as connection:
+                await insert_ticket_state(connection, second_company, started_at)
+
+            select_tickets = text("SELECT ticket_id FROM analytics.ticket_state")
+            async with company_transaction(engine, first_company) as connection:
+                assert (await connection.scalars(select_tickets)).all() == [first_ticket]
+            async with analytics_transaction(engine) as connection:
+                assert (await connection.scalars(select_tickets)).all() == []
+
+            with pytest.raises(DBAPIError) as error:
+                async with company_transaction(engine, first_company) as connection:
+                    await insert_ticket_state(connection, second_company, started_at)
+            assert error.value.orig.sqlstate == "42501"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_isolation())
+
+
+def test_ticket_state_supports_claiming_due_tickets(migrated_database_dsn: str) -> None:
+    async def check_due_tickets() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        now = datetime(2026, 11, 27, 6, tzinfo=UTC)
+        minute = timedelta(minutes=1)
+        claim_due = text("""
+            SELECT ticket_id FROM analytics.ticket_state
+            WHERE company_id = :company_id AND next_check_at <= :now
+            ORDER BY next_check_at LIMIT 1 FOR UPDATE SKIP LOCKED
+        """)
+        parameters = {"company_id": company_id, "now": now}
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                first = await insert_ticket_state(connection, company_id, now, now - minute)
+                second = await insert_ticket_state(connection, company_id, now, now)
+                await insert_ticket_state(connection, company_id, now)
+                await insert_ticket_state(connection, company_id, now, now + minute)
+                result = await connection.execute(
+                    text("""
+                        SELECT indexname, indexdef FROM pg_indexes
+                        WHERE schemaname = 'analytics' AND tablename = 'ticket_state'
+                    """)
+                )
+                indexes = dict(result.tuples().all())
+                assert "(next_check_at) WHERE (next_check_at IS NOT NULL)" in indexes[
+                    "ix_ticket_state_next_check_at"
+                ]
+                assert "(company_id, status)" in indexes["ix_ticket_state_company_status"]
+
+            async with company_transaction(engine, company_id) as first_worker:
+                assert await first_worker.scalar(claim_due, parameters) == first
+                async with company_transaction(engine, company_id) as second_worker:
+                    assert await second_worker.scalar(claim_due, parameters) == second
+                    async with company_transaction(engine, company_id) as third_worker:
+                        assert await third_worker.scalar(claim_due, parameters) is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_due_tickets())
+
+
+def test_ticket_state_rejects_duplicate_ticket_id(migrated_database_dsn: str) -> None:
+    async def check_unique_ticket() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        started_at = datetime(2026, 11, 27, 6, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, started_at)
+
+            with pytest.raises(IntegrityError) as error:
+                async with company_transaction(engine, company_id) as connection:
+                    await insert_ticket_state(
+                        connection, company_id, started_at, ticket_id=ticket_id
+                    )
+            assert error.value.orig.sqlstate == "23505"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_unique_ticket())
+
+
+def test_ticket_state_updates_persist_after_transaction(migrated_database_dsn: str) -> None:
+    async def check_updates() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        started_at = datetime(2026, 11, 27, 6, tzinfo=UTC)
+        deadline = started_at + timedelta(minutes=15)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, started_at)
+            parameters = {"ticket_id": ticket_id, "deadline": deadline}
+            async with company_transaction(engine, company_id) as connection:
+                await connection.execute(
+                    text("""
+                        UPDATE analytics.ticket_state
+                        SET frt_deadline = :deadline, frt_breach_notified = true
+                        WHERE ticket_id = :ticket_id
+                    """),
+                    parameters,
+                )
+            async with company_transaction(engine, company_id) as connection:
+                result = await connection.execute(
+                    text("""
+                        SELECT frt_deadline, frt_breach_notified
+                        FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                    """),
+                    {"ticket_id": ticket_id},
+                )
+                assert result.one() == (deadline, True)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_updates())
+
+
+def test_ticket_state_rejects_changing_the_owning_company(migrated_database_dsn: str) -> None:
+    async def check_update_policy() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        first_company, second_company = uuid4(), uuid4()
+        started_at = datetime(2026, 11, 27, 6, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, first_company) as connection:
+                ticket_id = await insert_ticket_state(connection, first_company, started_at)
+
+            with pytest.raises(DBAPIError) as error:
+                async with company_transaction(engine, first_company) as connection:
+                    await connection.execute(
+                        text("""
+                            UPDATE analytics.ticket_state SET company_id = :company_id
+                            WHERE ticket_id = :ticket_id
+                        """),
+                        {"company_id": second_company, "ticket_id": ticket_id},
+                    )
+            assert error.value.orig.sqlstate == "42501"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check_update_policy())
