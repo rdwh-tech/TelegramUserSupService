@@ -4,6 +4,8 @@ CREATE ROLE analytics_svc NOLOGIN NOBYPASSRLS;
 CREATE ROLE sla_test NOINHERIT LOGIN PASSWORD 'sla-test-password';
 GRANT analytics_svc TO sla_test;
 
+CREATE SCHEMA analytics AUTHORIZATION analytics_svc;
+
 CREATE SCHEMA sla_test;
 CREATE TABLE sla_test.schedules (company_id uuid PRIMARY KEY);
 INSERT INTO sla_test.schedules VALUES
