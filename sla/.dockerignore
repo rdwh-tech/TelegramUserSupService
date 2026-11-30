@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!requirements.txt
+!main.py
+!log_format.py
+!database.py
+!alembic.ini
+!migrations/
+!migrations/versions/
+!migrations/**/*.py
