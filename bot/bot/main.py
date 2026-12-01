@@ -1,42 +1,73 @@
-"""Минимальная точка входа Telegram-бота"""
+"""Точка входа Telegram-бота"""
 
 import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher
-from aiogram.filters import CommandStart
-from aiogram.types import Message
+from aiogram.fsm.storage.redis import RedisStorage
+from aiogram.types import BotCommand
 
 from bot.config import get_settings
-from bot.texts import WELCOME_DEFAULT
+from bot.handlers.commands import router as commands_router
+from bot.handlers.csat import router as csat_router
+from bot.handlers.dialog import router as dialog_router
+from bot.handlers.errors import global_error_handler
+from bot.handlers.fallback import router as fallback_router
+from bot.handlers.faq import router as faq_router
+from bot.handlers.ticket import router as ticket_router
+from bot.services.api_client import build_api_client
+from bot.texts import COMMANDS
 
 logger = logging.getLogger(__name__)
 
-
 async def main() -> None:
     settings = get_settings()
+
     logging.basicConfig(
-        level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
+        level=getattr(
+            logging,
+            settings.LOG_LEVEL.upper(),
+            logging.INFO,
+        ),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    dispatcher = Dispatcher()
+    storage = RedisStorage.from_url(
+        settings.REDIS_URL.get_secret_value()
+    )
+    dispatcher = Dispatcher(storage=storage)
+    dispatcher.include_router(commands_router)
+    dispatcher.include_router(faq_router)
+    dispatcher.include_router(ticket_router)
+    dispatcher.include_router(dialog_router)
+    dispatcher.include_router(csat_router)
+    dispatcher.include_router(fallback_router)
 
-    @dispatcher.message(CommandStart())
-    async def handle_start(message: Message) -> None:
-        await message.answer(
-            f"{WELCOME_DEFAULT}\n\n"
-            "Это базовая версия бота. Обработка FAQ и обращений будет добавлена позже"
-        )
+    dispatcher.errors.register(global_error_handler)
 
-    # контекстный менеджер закрывает HTTP-сессию Telegram даже при остановке polling
-    async with Bot(token=settings.BOT_TOKEN.get_secret_value()) as bot:
-        logger.info("Запуск Telegram-бота для компании %s", settings.COMPANY_ID)
-        await dispatcher.start_polling(bot, close_bot_session=False)
+    api_client = build_api_client(settings)
 
+    try:
+        async with Bot(
+            token=settings.BOT_TOKEN.get_secret_value()
+        ) as bot:
+            await bot.set_my_commands([
+                BotCommand(command=name, description=description)
+                for name, description in COMMANDS
+            ])
+
+            logger.info("Starting Telegram bot")
+
+            await dispatcher.start_polling(
+                bot,
+                api_client=api_client,
+                close_bot_session=False,
+            )
+    finally:
+        await api_client.aclose()
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        logger.info("Бот остановлен пользователем")
+        logger.info("Bot stopped")
