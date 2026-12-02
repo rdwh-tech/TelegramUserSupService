@@ -1,0 +1,94 @@
+import logging
+from dataclasses import dataclass
+from uuid import UUID
+
+from bot import texts
+from bot.keyboards.csat import csat_keyboard
+from bot.states import BotState
+
+from .mq_events import BotEvent
+
+logger = logging.getLogger(__name__)
+
+class InvalidPayloadError(ValueError):
+    """Event payload does not satisfy the documented business contract."""
+
+def _required_ticket(payload: dict) -> tuple[int, str, int]:
+    chat_id = payload.get("telegram_chat_id")
+    if type(chat_id) is not int or chat_id <= 0:
+        raise InvalidPayloadError("telegram_chat_id must be a positive integer")
+
+    ticket_id = payload.get("ticket_id")
+    if not isinstance(ticket_id, str):
+        raise InvalidPayloadError("ticket_id must be UUID v4")
+    try:
+        parsed = UUID(ticket_id)
+    except ValueError as exc:
+        raise InvalidPayloadError("ticket_id must be UUID v4") from exc
+    if parsed.version != 4:
+        raise InvalidPayloadError("ticket_id must be UUID v4")
+
+    ticket_number = payload.get("ticket_number")
+    if type(ticket_number) is not int or ticket_number <= 0:
+        raise InvalidPayloadError("ticket_number must be a positive integer")
+    return chat_id, str(parsed), ticket_number
+
+@dataclass(slots=True)
+class BotEventHandler:
+    """Perform business side-effects; transport handles deduplication and ack."""
+
+    bot: object
+    fsm: object
+
+    async def __call__(self, event: BotEvent) -> None:
+        if event.event_type not in {
+            "ticket.taken",
+            "ticket.escalated",
+            "ticket.closed",
+        }:
+            raise NotImplementedError(
+                f"MQ business handler for {event.event_type} is not implemented"
+            )
+
+        chat_id, ticket_id, ticket_number = _required_ticket(event.payload)
+
+        if event.event_type == "ticket.taken":
+            await self.bot.send_message(chat_id, texts.OPERATOR_CONNECTED)
+            return
+
+        if event.event_type == "ticket.escalated":
+            await self.bot.send_message(chat_id, texts.TICKET_ESCALATED)
+            return
+
+        request_rating = event.payload.get("request_rating")
+        if type(request_rating) is not bool:
+            raise InvalidPayloadError("ticket.closed requires boolean request_rating")
+
+        context = self.fsm.get_context(
+            bot=self.bot, chat_id=chat_id, user_id=chat_id
+        )
+        data = await context.get_data()
+        current_ticket_id = data.get("ticket_id")
+
+        if current_ticket_id not in (None, ticket_id):
+            logger.info("Ignoring delayed close event for an older FSM ticket")
+            return
+
+        if request_rating:
+            await self.bot.send_message(
+                chat_id,
+                texts.TICKET_CLOSED_CSAT,
+                reply_markup=csat_keyboard(ticket_id),
+            )
+            await context.clear()
+            await context.set_state(BotState.CSAT_RATING)
+            await context.update_data(
+                pending_rating_ticket_id=ticket_id,
+                pending_rating_ticket_number=ticket_number,
+            )
+            return
+
+        await self.bot.send_message(chat_id, "Ваше обращение завершено.")
+        if current_ticket_id == ticket_id:
+            await context.clear()
+            await context.set_state(BotState.MAIN_MENU)
