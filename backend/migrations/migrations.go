@@ -19,6 +19,9 @@ var authSQL string
 //go:embed 0004_client_created_at.sql
 var clientCreatedAtSQL string
 
+//go:embed 0005_bot_service_tokens.sql
+var botServiceTokensSQL string
+
 const (
 	baselineVersion = 1
 )
@@ -55,6 +58,7 @@ func Apply(db *gorm.DB) error {
 			{2, "api02_schema_and_outbox", schemaAndOutboxSQL},
 			{3, "api03_auth", authSQL},
 			{4, "tickets_client_created_at", clientCreatedAtSQL},
+			{5, "tickets_bot_service_tokens", botServiceTokensSQL},
 		}
 		for _, step := range steps {
 			var applied bool

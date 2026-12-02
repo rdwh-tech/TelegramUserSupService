@@ -86,6 +86,7 @@ var baselineTables = []string{
 	"outbox_sequences",
 	"outbox_events",
 	"schema_migrations",
+	"bot_service_tokens",
 }
 
 func Ready(ctx context.Context, db *Db) error {
