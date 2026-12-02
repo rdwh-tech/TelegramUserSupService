@@ -5,17 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/database"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/models"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/outbox"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/requestctx"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type PostgresRepository struct {
-	db  *gorm.DB
-	log *slog.Logger
+	db     *gorm.DB
+	log    *slog.Logger
+	outbox *outbox.Store
 }
 
 func NewPostgresRepository(db *gorm.DB, log *slog.Logger) (*PostgresRepository, error) {
@@ -25,13 +30,90 @@ func NewPostgresRepository(db *gorm.DB, log *slog.Logger) (*PostgresRepository, 
 	if log == nil {
 		log = slog.Default()
 	}
-	return &PostgresRepository{db, log.With("layer", "repository", "component", "tickets")}, nil
+	store, err := outbox.NewStore(db)
+	if err != nil {
+		return nil, err
+	}
+	return &PostgresRepository{db: db, log: log.With("layer", "repository", "component", "tickets"), outbox: store}, nil
 }
 
 func (r *PostgresRepository) WithinCompany(ctx context.Context, companyID uuid.UUID, fn func(Repository) error) error {
 	return database.WithinCompany(ctx, r.db, companyID, func(tx *gorm.DB) error {
-		return fn(&PostgresRepository{tx, r.log})
+		return fn(&PostgresRepository{db: tx, log: r.log, outbox: r.outbox})
 	})
+}
+
+func (r *PostgresRepository) LockOperator(ctx context.Context, companyID, operatorID uuid.UUID) (Operator, error) {
+	var row models.User
+	err := r.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND company_id = ?", operatorID, companyID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Operator{}, ErrAccessDenied
+	}
+	if err != nil {
+		return Operator{}, r.failure(ctx, "lock operator", err)
+	}
+	return Operator{ID: row.ID, CompanyID: row.CompanyID, Role: string(row.Role), IsBlocked: row.IsBlocked}, nil
+}
+
+func (r *PostgresRepository) HasActive(ctx context.Context, companyID, operatorID uuid.UUID) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&models.Ticket{}).Where("company_id = ? AND assigned_operator_id = ? AND status IN ?", companyID, operatorID, []string{"in_progress", "waiting_client"}).Count(&count).Error
+	if err != nil {
+		return false, r.failure(ctx, "check active ticket", err)
+	}
+	return count > 0, nil
+}
+
+func (r *PostgresRepository) LockTicket(ctx context.Context, companyID, ticketID uuid.UUID) (Ticket, error) {
+	var row models.Ticket
+	err := r.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("company_id = ? AND id = ?", companyID, ticketID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Ticket{}, ErrNotFound
+	}
+	if err != nil {
+		return Ticket{}, r.failure(ctx, "lock ticket", err)
+	}
+	items, err := r.withClients(ctx, []models.Ticket{row})
+	if err != nil {
+		return Ticket{}, err
+	}
+	return items[0], nil
+}
+
+func (r *PostgresRepository) SaveAssignment(ctx context.Context, companyID, ticketID, operatorID uuid.UUID, at time.Time) error {
+	result := r.db.WithContext(ctx).Model(&models.Ticket{}).Where("company_id = ? AND id = ?", companyID, ticketID).
+		Updates(map[string]any{"assigned_operator_id": operatorID, "status": models.TicketStatusInProgress, "updated_at": at})
+	if result.Error != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(result.Error, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_uq_active_ticket_per_operator" {
+			return ErrActiveExists
+		}
+		return r.failure(ctx, "assign ticket", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *PostgresRepository) AddStatusChange(ctx context.Context, change StatusChange) error {
+	row := models.TicketStatusHistory{ID: uuid.New(), TicketID: change.TicketID, NewStatus: models.TicketStatus(change.NewStatus),
+		ChangedByUserID: &change.UserID, TriggerType: models.StatusTriggerType(change.Trigger), CreatedAt: change.CreatedAt}
+	old := models.TicketStatus(change.OldStatus)
+	row.OldStatus = &old
+	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
+		return r.failure(ctx, "record status change", err)
+	}
+	return nil
+}
+
+func (r *PostgresRepository) Emit(ctx context.Context, event IntegrationEvent) error {
+	_, err := r.outbox.Enqueue(ctx, r.db, outbox.Event{CompanyID: event.CompanyID, AggregateType: "ticket", AggregateID: event.TicketID,
+		EventType: event.Type, RoutingKey: event.RoutingKey, CorrelationID: event.CorrelationID, Payload: event.Payload, OccurredAt: event.OccurredAt})
+	if err != nil {
+		return fmt.Errorf("tickets repository: enqueue event: %w", err)
+	}
+	return nil
 }
 
 func (r *PostgresRepository) ListQueue(ctx context.Context, companyID uuid.UUID, line string) ([]Ticket, error) {

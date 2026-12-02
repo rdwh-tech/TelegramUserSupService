@@ -97,7 +97,7 @@ paths:
     get: { operationId: getTicket, responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/{ticketId}/assign:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]
-    post: { operationId: assignTicket, responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: assignTicket, description: Assigns an unclaimed ticket to an available operator on the matching line and atomically records history and outbox events., responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/{ticketId}/escalate:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]
     post:

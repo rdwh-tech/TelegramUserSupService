@@ -11,6 +11,8 @@ var (
 	ErrAccessDenied = errors.New("tickets: access denied")
 	ErrNotFound     = errors.New("tickets: not found")
 	ErrValidation   = errors.New("tickets: validation error")
+	ErrAlreadyTaken = errors.New("tickets: already taken")
+	ErrActiveExists = errors.New("tickets: operator has active ticket")
 )
 
 type Client struct {
@@ -41,4 +43,26 @@ type Ticket struct {
 	ClosedAt            *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+}
+
+type Operator struct {
+	ID        uuid.UUID
+	CompanyID *uuid.UUID
+	Role      string
+	IsBlocked bool
+}
+
+type StatusChange struct {
+	TicketID                      uuid.UUID
+	OldStatus, NewStatus, Trigger string
+	UserID                        uuid.UUID
+	CreatedAt                     time.Time
+}
+
+type IntegrationEvent struct {
+	CompanyID, TicketID uuid.UUID
+	Type, RoutingKey    string
+	CorrelationID       uuid.UUID
+	Payload             []byte
+	OccurredAt          time.Time
 }

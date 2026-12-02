@@ -16,6 +16,7 @@ type TicketService interface {
 	ListQueue(context.Context, auth.Principal, string) ([]tickets.Ticket, error)
 	MyActive(context.Context, auth.Principal) (*tickets.Ticket, error)
 	Get(context.Context, auth.Principal, uuid.UUID) (tickets.Ticket, error)
+	Assign(context.Context, auth.Principal, uuid.UUID) (tickets.Ticket, error)
 }
 
 func (h *Handler) ticketRoutes(r chi.Router) {
@@ -23,6 +24,7 @@ func (h *Handler) ticketRoutes(r chi.Router) {
 	r.Get("/api/tickets/queue/l2", h.queue("l2"))
 	r.Get("/api/tickets/my-active", h.myActive)
 	r.Get("/api/tickets/{ticketId}", h.getTicket)
+	r.Post("/api/tickets/{ticketId}/assign", h.assignTicket)
 }
 
 func (h *Handler) queue(line string) http.HandlerFunc {
@@ -67,6 +69,20 @@ func (h *Handler) getTicket(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, ticketDTO(item))
 }
 
+func (h *Handler) assignTicket(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "ticketId"))
+	if err != nil {
+		writeTicketError(w, r, tickets.ErrValidation)
+		return
+	}
+	item, err := h.tickets.Assign(r.Context(), principal(r), id)
+	if err != nil {
+		writeTicketError(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, ticketDTO(item))
+}
+
 func writeTicketError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, tickets.ErrAccessDenied):
@@ -75,6 +91,10 @@ func writeTicketError(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.Error(w, http.StatusNotFound, "NOT_FOUND", "Ticket not found", requestID(r), nil)
 	case errors.Is(err, tickets.ErrValidation):
 		httpjson.Error(w, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Request validation failed", requestID(r), nil)
+	case errors.Is(err, tickets.ErrAlreadyTaken):
+		httpjson.Error(w, http.StatusConflict, "TICKET_ALREADY_TAKEN", "Ticket is already taken", requestID(r), nil)
+	case errors.Is(err, tickets.ErrActiveExists):
+		httpjson.Error(w, http.StatusConflict, "ACTIVE_TICKET_EXISTS", "Operator already has an active ticket", requestID(r), nil)
 	default:
 		httpjson.Error(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable", requestID(r), nil)
 	}

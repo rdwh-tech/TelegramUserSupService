@@ -2,7 +2,9 @@ package tickets
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
@@ -12,6 +14,7 @@ import (
 type Service struct {
 	repo Repository
 	log  *slog.Logger
+	now  func() time.Time
 }
 
 func NewService(repo Repository, log *slog.Logger) (*Service, error) {
@@ -21,7 +24,7 @@ func NewService(repo Repository, log *slog.Logger) (*Service, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{repo: repo, log: log.With("layer", "service", "component", "tickets")}, nil
+	return &Service{repo: repo, log: log.With("layer", "service", "component", "tickets"), now: func() time.Time { return time.Now().UTC() }}, nil
 }
 
 func company(p auth.Principal) (uuid.UUID, error) {
@@ -96,4 +99,88 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, ticketID uuid.UUID)
 		return Ticket{}, ErrAccessDenied
 	}
 	return result, nil
+}
+
+func (s *Service) Assign(ctx context.Context, p auth.Principal, ticketID uuid.UUID) (Ticket, error) {
+	companyID, err := company(p)
+	if err != nil {
+		return Ticket{}, err
+	}
+	if ticketID == uuid.Nil {
+		return Ticket{}, ErrValidation
+	}
+	if p.User.Role != auth.RoleOperatorL1 && p.User.Role != auth.RoleOperatorL2 {
+		return Ticket{}, ErrAccessDenied
+	}
+	now := s.now()
+	var result Ticket
+	err = s.repo.WithinCompany(ctx, companyID, func(repo Repository) error {
+		operator, err := repo.LockOperator(ctx, companyID, p.User.ID)
+		if err != nil {
+			return err
+		}
+		if operator.IsBlocked || operator.CompanyID == nil || *operator.CompanyID != companyID || operator.Role != string(p.User.Role) {
+			return ErrAccessDenied
+		}
+		active, err := repo.HasActive(ctx, companyID, p.User.ID)
+		if err != nil {
+			return err
+		}
+		if active {
+			return ErrActiveExists
+		}
+		result, err = repo.LockTicket(ctx, companyID, ticketID)
+		if err != nil {
+			return err
+		}
+		if result.AssignedOperatorID != nil || "operator_"+result.EscalationLevel != string(p.User.Role) ||
+			(result.EscalationLevel == "l1" && result.Status != "new") ||
+			(result.EscalationLevel == "l2" && result.Status != "in_progress") {
+			return ErrAlreadyTaken
+		}
+		oldStatus := result.Status
+		if err := repo.SaveAssignment(ctx, companyID, ticketID, p.User.ID, now); err != nil {
+			return err
+		}
+		result.AssignedOperatorID = &p.User.ID
+		result.Status = "in_progress"
+		result.UpdatedAt = now
+		if oldStatus != result.Status {
+			if err := repo.AddStatusChange(ctx, StatusChange{TicketID: ticketID, OldStatus: oldStatus, NewStatus: result.Status, Trigger: "operator_take", UserID: p.User.ID, CreatedAt: now}); err != nil {
+				return err
+			}
+			if err := s.emit(ctx, repo, result, "ticket.status_changed", "analytics.ticket.status_changed", now, map[string]any{
+				"ticket_id": ticketID, "old_status": oldStatus, "new_status": result.Status, "trigger_type": "operator_take",
+				"changed_by_user_id": p.User.ID, "escalation_level": result.EscalationLevel, "assigned_operator_id": p.User.ID, "changed_at": now,
+			}); err != nil {
+				return err
+			}
+		}
+		if err := s.emit(ctx, repo, result, "ticket.assigned", "analytics.ticket.assigned", now, map[string]any{
+			"ticket_id": ticketID, "operator_id": p.User.ID, "escalation_level": result.EscalationLevel, "assigned_at": now,
+		}); err != nil {
+			return err
+		}
+		return s.emit(ctx, repo, result, "ticket.taken", "bot."+companyID.String()+".ticket.taken", now, map[string]any{
+			"ticket_id": ticketID, "ticket_number": result.TicketNumber, "telegram_chat_id": result.Client.TelegramChatID,
+			"escalation_level": result.EscalationLevel, "taken_at": now,
+		})
+	})
+	if err != nil {
+		return Ticket{}, err
+	}
+	s.log.Info("ticket assigned", "request_id", requestctx.RequestID(ctx), "ticket_id", ticketID, "operator_id", p.User.ID)
+	return result, nil
+}
+
+func (s *Service) emit(ctx context.Context, repo Repository, ticket Ticket, eventType, routingKey string, at time.Time, payload any) error {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	correlationID, err := uuid.Parse(requestctx.RequestID(ctx))
+	if err != nil {
+		correlationID = uuid.New()
+	}
+	return repo.Emit(ctx, IntegrationEvent{CompanyID: ticket.CompanyID, TicketID: ticket.ID, Type: eventType, RoutingKey: routingKey, CorrelationID: correlationID, Payload: data, OccurredAt: at})
 }
