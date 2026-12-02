@@ -26,6 +26,12 @@ func (s *ticketServiceStub) AuthenticateBot(_ context.Context, token string) (uu
 	}
 	return s.companyID, nil
 }
+func (s *ticketServiceStub) UpsertBotClient(_ context.Context, _ uuid.UUID, in tickets.ClientInput) (tickets.BotClientResult, error) {
+	return tickets.BotClientResult{ClientID: s.ticketID, TelegramUserID: in.TelegramUserID, Created: true}, s.err
+}
+func (s *ticketServiceStub) GetBotClientContext(context.Context, uuid.UUID, int64) (tickets.BotClientContext, error) {
+	return tickets.BotClientContext{}, s.err
+}
 func (s *ticketServiceStub) CreateBotTicket(_ context.Context, _ uuid.UUID, in tickets.CreateInput) (tickets.BotTicketResult, error) {
 	s.input = in
 	return tickets.BotTicketResult{TicketID: s.ticketID, Status: "new", EscalationLevel: "l1"}, s.err
@@ -71,5 +77,40 @@ func TestBotTicketEndpointsAuthenticateDecodeAndMap(t *testing.T) {
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("reopen: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestBotClientEndpoints(t *testing.T) {
+	stub := &ticketServiceStub{companyID: uuid.New(), ticketID: uuid.New()}
+	router := chi.NewRouter()
+	bottransport.NewHandler(stub, nil).Routes(router)
+	url := "/internal/bot/v1/clients/123"
+	request := httptest.NewRequest(http.MethodPut, url, strings.NewReader(`{"telegram_chat_id":456,"full_name":"Client"}`))
+	request.Header.Set("Authorization", "Bearer "+strings.Repeat("t", 40))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"created":true`) || !strings.Contains(response.Body.String(), `"telegram_user_id":123`) {
+		t.Fatalf("client upsert: status=%d body=%s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, url+"/context", nil)
+	request.Header.Set("Authorization", "Bearer "+strings.Repeat("t", 40))
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"active_ticket":null`) || !strings.Contains(response.Body.String(), `"pending_rating":null`) {
+		t.Fatalf("unknown client context: status=%d body=%s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodPut, "/internal/bot/v1/clients/invalid", strings.NewReader(`{"telegram_chat_id":456,"full_name":"Client"}`))
+	request.Header.Set("Authorization", "Bearer "+strings.Repeat("t", 40))
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid client ID: status=%d body=%s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodPut, url, strings.NewReader(`{"telegram_chat_id":456,"unknown":"value"}`))
+	request.Header.Set("Authorization", "Bearer "+strings.Repeat("t", 40))
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid client body: status=%d body=%s", response.Code, response.Body.String())
 	}
 }

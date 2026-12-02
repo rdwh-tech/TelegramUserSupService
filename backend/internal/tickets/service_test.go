@@ -14,21 +14,25 @@ import (
 )
 
 type fakeRepo struct {
-	company     uuid.UUID
-	line        string
-	called      int
-	ticket      Ticket
-	active      bool
-	events      []IntegrationEvent
-	history     []StatusChange
-	assigned    bool
-	role        string
-	closed      bool
-	escalated   bool
-	rated       bool
-	idempotency *IdempotencyResult
-	created     int
-	reopened    bool
+	company        uuid.UUID
+	line           string
+	called         int
+	ticket         Ticket
+	active         bool
+	events         []IntegrationEvent
+	history        []StatusChange
+	assigned       bool
+	role           string
+	closed         bool
+	escalated      bool
+	rated          bool
+	idempotency    *IdempotencyResult
+	created        int
+	reopened       bool
+	client         *Client
+	activeTicket   *Ticket
+	pendingRating  *Ticket
+	clientExisting bool
 }
 
 func (r *fakeRepo) LockOperator(_ context.Context, companyID, operatorID uuid.UUID) (Operator, error) {
@@ -77,8 +81,14 @@ func (r *fakeRepo) SaveIdempotency(_ context.Context, _, _ uuid.UUID, hash strin
 	r.idempotency = &IdempotencyResult{RequestHash: hash, Response: body}
 	return nil
 }
-func (r *fakeRepo) UpsertClient(_ context.Context, companyID uuid.UUID, in CreateInput) (Client, error) {
-	return Client{ID: uuid.New(), CompanyID: companyID, TelegramUserID: in.TelegramUserID, TelegramChatID: in.TelegramChatID}, nil
+func (r *fakeRepo) UpsertClient(_ context.Context, companyID uuid.UUID, in ClientInput) (Client, bool, error) {
+	return Client{ID: uuid.New(), CompanyID: companyID, TelegramUserID: in.TelegramUserID, TelegramChatID: in.TelegramChatID}, !r.clientExisting, nil
+}
+func (r *fakeRepo) ClientByTelegramID(context.Context, uuid.UUID, int64) (*Client, error) {
+	return r.client, nil
+}
+func (r *fakeRepo) PendingRatingForClient(context.Context, uuid.UUID, uuid.UUID) (*Ticket, error) {
+	return r.pendingRating, nil
 }
 func (r *fakeRepo) CreateSettings(context.Context, uuid.UUID) (TicketSettings, error) {
 	days := make([]map[string]any, 7)
@@ -89,10 +99,40 @@ func (r *fakeRepo) CreateSettings(context.Context, uuid.UUID) (TicketSettings, e
 	return TicketSettings{PolicyID: uuid.New(), PolicyVersion: 1, ScheduleVersionID: uuid.New(), Schedule: schedule}, nil
 }
 func (r *fakeRepo) ActiveForClient(context.Context, uuid.UUID, uuid.UUID) (*Ticket, error) {
+	if r.activeTicket != nil {
+		return r.activeTicket, nil
+	}
 	if r.active {
 		return &Ticket{ID: r.ticket.ID, TicketNumber: r.ticket.TicketNumber, Status: "new"}, nil
 	}
 	return nil, nil
+}
+
+func TestBotClientUpsertAndContext(t *testing.T) {
+	companyID, clientID := uuid.New(), uuid.New()
+	repo := &fakeRepo{clientExisting: true}
+	service, _ := NewService(repo, nil)
+	name := "Client"
+	input := ClientInput{TelegramUserID: 11, TelegramChatID: 22, FullName: &name}
+	if _, err := service.UpsertBotClient(context.Background(), companyID, ClientInput{TelegramUserID: 11, TelegramChatID: 22}); !errors.Is(err, ErrValidation) {
+		t.Fatalf("missing full name: %v", err)
+	}
+	upserted, err := service.UpsertBotClient(context.Background(), companyID, input)
+	if err != nil || upserted.Created || upserted.TelegramUserID != 11 || repo.company != companyID {
+		t.Fatalf("upsert result=%+v err=%v company=%s", upserted, err, repo.company)
+	}
+	unknown, err := service.GetBotClientContext(context.Background(), companyID, 99)
+	if err != nil || unknown.ClientID != nil || unknown.ActiveTicket != nil || unknown.PendingRating != nil {
+		t.Fatalf("unknown context=%+v err=%v", unknown, err)
+	}
+	closedAt := time.Now().UTC()
+	repo.client = &Client{ID: clientID, CompanyID: companyID, TelegramUserID: 11}
+	repo.activeTicket = &Ticket{ID: uuid.New(), TicketNumber: 8, Status: "in_progress", EscalationLevel: "l1", CreatedAt: time.Now().UTC()}
+	repo.pendingRating = &Ticket{ID: uuid.New(), TicketNumber: 7, ClosedAt: &closedAt}
+	context, err := service.GetBotClientContext(context.Background(), companyID, 11)
+	if err != nil || context.ClientID == nil || *context.ClientID != clientID || context.ActiveTicket == nil || context.ActiveTicket.TicketNumber != 8 || context.PendingRating == nil || context.PendingRating.TicketNumber != 7 {
+		t.Fatalf("client context=%+v err=%v", context, err)
+	}
 }
 func (r *fakeRepo) CreateBotTicket(_ context.Context, ticket Ticket, _ TicketSettings) (Ticket, error) {
 	r.created++
@@ -243,7 +283,7 @@ func TestCreateBotTicketIdempotencyAndActiveClient(t *testing.T) {
 	repo := &fakeRepo{}
 	service, _ := NewService(repo, nil)
 	name := "Client"
-	in := CreateInput{TelegramUserID: 11, TelegramChatID: 22, FullName: &name, IdempotencyKey: key}
+	in := CreateInput{ClientInput: ClientInput{TelegramUserID: 11, TelegramChatID: 22, FullName: &name}, IdempotencyKey: key}
 	missingName := in
 	missingName.FullName = nil
 	if _, err := service.CreateBotTicket(context.Background(), companyID, missingName); !errors.Is(err, ErrValidation) {

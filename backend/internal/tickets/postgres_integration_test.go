@@ -244,7 +244,7 @@ func TestPostgresRepositoryScopesQueueAndLoadsClient(t *testing.T) {
 	}
 	key := uuid.New()
 	name := "Client"
-	create := CreateInput{TelegramUserID: 99, TelegramChatID: 100, FullName: &name, IdempotencyKey: key}
+	create := CreateInput{ClientInput: ClientInput{TelegramUserID: 99, TelegramChatID: 100, FullName: &name}, IdempotencyKey: key}
 	created, err := service.CreateBotTicket(context.Background(), companyID, create)
 	if err != nil || created.Status != "new" || created.TicketNumber == 0 {
 		t.Fatalf("created bot ticket=%+v err=%v", created, err)
@@ -310,11 +310,58 @@ func TestPostgresRepositoryScopesQueueAndLoadsClient(t *testing.T) {
 		SELECT ?, d, d < 6, '09:00', '18:00', 'Europe/Moscow' FROM generate_series(1, 7) AS d`, freshCompanyID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.CreateBotTicket(context.Background(), freshCompanyID, CreateInput{TelegramUserID: 101, TelegramChatID: 102, FullName: &name, IdempotencyKey: uuid.New()}); err != nil {
+	if _, err := service.CreateBotTicket(context.Background(), freshCompanyID, CreateInput{ClientInput: ClientInput{TelegramUserID: 101, TelegramChatID: 102, FullName: &name}, IdempotencyKey: uuid.New()}); err != nil {
 		t.Fatalf("fresh company ticket without preexisting schedule snapshot: %v", err)
 	}
 	var snapshotCount int64
 	if err := db.Raw(`SELECT count(*) FROM company_schedule_versions WHERE company_id = ?`, freshCompanyID).Scan(&snapshotCount).Error; err != nil || snapshotCount != 1 {
 		t.Fatalf("fresh company schedule snapshots=%d err=%v", snapshotCount, err)
+	}
+	unknown, err := service.GetBotClientContext(context.Background(), companyID, 777)
+	if err != nil || unknown.ClientID != nil || unknown.ActiveTicket != nil || unknown.PendingRating != nil {
+		t.Fatalf("unknown client context=%+v err=%v", unknown, err)
+	}
+	clientInput := ClientInput{TelegramUserID: 77, TelegramChatID: 700, FullName: &name}
+	firstClient, err := service.UpsertBotClient(context.Background(), companyID, clientInput)
+	if err != nil || !firstClient.Created || firstClient.TelegramUserID != 77 {
+		t.Fatalf("first client upsert=%+v err=%v", firstClient, err)
+	}
+	clientInput.TelegramChatID = 701
+	secondClient, err := service.UpsertBotClient(context.Background(), companyID, clientInput)
+	if err != nil || secondClient.Created || secondClient.ClientID != firstClient.ClientID {
+		t.Fatalf("second client upsert=%+v err=%v", secondClient, err)
+	}
+	var chatID int64
+	if err := db.Raw(`SELECT telegram_chat_id FROM clients WHERE id = ?`, firstClient.ClientID).Scan(&chatID).Error; err != nil || chatID != 701 {
+		t.Fatalf("updated client chat=%d err=%v", chatID, err)
+	}
+	otherClient, err := service.UpsertBotClient(context.Background(), otherID, clientInput)
+	if err != nil || !otherClient.Created || otherClient.ClientID == firstClient.ClientID {
+		t.Fatalf("other company client upsert=%+v err=%v", otherClient, err)
+	}
+	if otherContext, err := service.GetBotClientContext(context.Background(), otherID, 99); err != nil || otherContext.ClientID != nil {
+		t.Fatalf("other company saw client: context=%+v err=%v", otherContext, err)
+	}
+	var activeClientID uuid.UUID
+	if err := db.Raw(`SELECT client_id FROM tickets WHERE id = ?`, created.TicketID).Row().Scan(&activeClientID); err != nil {
+		t.Fatal(err)
+	}
+	closedTicketID := uuid.New()
+	if err := db.Exec(`INSERT INTO tickets(id, company_id, client_id, sla_policy_id, schedule_version_id,
+		status, escalation_level, closed_at) VALUES (?, ?, ?, ?, ?, 'closed', 'l1', now())`,
+		closedTicketID, companyID, activeClientID, policyID, scheduleID).Error; err != nil {
+		t.Fatal(err)
+	}
+	clientContext, err := service.GetBotClientContext(context.Background(), companyID, 99)
+	if err != nil || clientContext.ClientID == nil || clientContext.ActiveTicket == nil || clientContext.ActiveTicket.TicketID != created.TicketID ||
+		clientContext.PendingRating == nil || clientContext.PendingRating.TicketID != closedTicketID {
+		t.Fatalf("restored client context=%+v err=%v", clientContext, err)
+	}
+	if err := db.Exec(`INSERT INTO ticket_ratings(ticket_id, score, rated_at) VALUES (?, 4, now())`, closedTicketID).Error; err != nil {
+		t.Fatal(err)
+	}
+	clientContext, err = service.GetBotClientContext(context.Background(), companyID, 99)
+	if err != nil || clientContext.PendingRating != nil || clientContext.ActiveTicket == nil {
+		t.Fatalf("rated client context=%+v err=%v", clientContext, err)
 	}
 }
