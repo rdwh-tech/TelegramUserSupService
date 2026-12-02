@@ -1,0 +1,148 @@
+package bot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/tickets"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/transport/httpjson"
+)
+
+type TicketService interface {
+	AuthenticateBot(context.Context, string) (uuid.UUID, error)
+	CreateBotTicket(context.Context, uuid.UUID, tickets.CreateInput) (tickets.BotTicketResult, error)
+	ReopenBotTicket(context.Context, uuid.UUID, uuid.UUID) (tickets.BotTicketResult, error)
+}
+
+type Handler struct {
+	service TicketService
+	log     *slog.Logger
+}
+
+func NewHandler(service TicketService, log *slog.Logger) *Handler {
+	if service == nil {
+		return nil
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Handler{service: service, log: log.With("layer", "handler", "component", "bot_tickets")}
+}
+
+func (h *Handler) Routes(r chi.Router) {
+	r.Post("/internal/bot/v1/tickets", h.create)
+	r.Post("/internal/bot/v1/tickets/{ticket_id}/reopen", h.reopen)
+}
+
+func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	header := r.Header.Get("Authorization")
+	token, ok := strings.CutPrefix(header, "Bearer ")
+	if !ok || token == "" {
+		writeError(w, r, tickets.ErrInvalidServiceToken)
+		return uuid.Nil, false
+	}
+	companyID, err := h.service.AuthenticateBot(r.Context(), token)
+	if err != nil {
+		writeError(w, r, err)
+		return uuid.Nil, false
+	}
+	return companyID, true
+}
+
+func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
+	companyID, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	key, err := uuid.Parse(r.Header.Get("Idempotency-Key"))
+	if err != nil || key == uuid.Nil {
+		writeError(w, r, tickets.ErrValidation)
+		return
+	}
+	var body struct {
+		TelegramUserID int64   `json:"telegram_user_id"`
+		TelegramChatID int64   `json:"telegram_chat_id"`
+		Username       *string `json:"username"`
+		FullName       *string `json:"full_name"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := decode(r, &body); err != nil {
+		writeError(w, r, tickets.ErrValidation)
+		return
+	}
+	result, err := h.service.CreateBotTicket(r.Context(), companyID, tickets.CreateInput{
+		TelegramUserID: body.TelegramUserID, TelegramChatID: body.TelegramChatID, Username: body.Username,
+		FullName: body.FullName, IdempotencyKey: key,
+	})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	h.log.Info("bot ticket request handled", "request_id", httpjson.RequestID(r.Context()), "ticket_id", result.TicketID)
+	httpjson.Write(w, http.StatusCreated, result)
+}
+
+func (h *Handler) reopen(w http.ResponseWriter, r *http.Request) {
+	companyID, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	ticketID, err := uuid.Parse(chi.URLParam(r, "ticket_id"))
+	if err != nil || ticketID == uuid.Nil {
+		writeError(w, r, tickets.ErrValidation)
+		return
+	}
+	result, err := h.service.ReopenBotTicket(r.Context(), companyID, ticketID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	h.log.Info("bot reopen request handled", "request_id", httpjson.RequestID(r.Context()), "ticket_id", ticketID)
+	httpjson.Write(w, http.StatusOK, result)
+}
+
+func decode(r *http.Request, dst any) error {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return tickets.ErrValidation
+	}
+	return nil
+}
+
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
+	status, code, message := http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable"
+	var details any
+	switch {
+	case errors.Is(err, tickets.ErrInvalidServiceToken):
+		status, code, message = http.StatusUnauthorized, "INVALID_SERVICE_TOKEN", "Invalid service token"
+	case errors.Is(err, tickets.ErrAccessDenied):
+		status, code, message = http.StatusForbidden, "ACCESS_DENIED", "Access denied"
+	case errors.Is(err, tickets.ErrCompanyInactive):
+		status, code, message = http.StatusForbidden, "COMPANY_INACTIVE", "Company is inactive"
+	case errors.Is(err, tickets.ErrValidation):
+		status, code, message = http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Request validation failed"
+	case errors.Is(err, tickets.ErrClientActive):
+		status, code, message = http.StatusConflict, "CLIENT_ACTIVE_TICKET_EXISTS", "Client already has an active ticket"
+		var active *tickets.ClientActiveError
+		if errors.As(err, &active) {
+			details = map[string]any{"ticket_id": active.TicketID, "ticket_number": active.TicketNumber, "status": active.Status}
+		}
+	case errors.Is(err, tickets.ErrReopenNotAllowed):
+		status, code, message = http.StatusConflict, "REOPEN_NOT_ALLOWED", "Ticket cannot be reopened"
+	case errors.Is(err, tickets.ErrNotFound):
+		status, code, message = http.StatusForbidden, "ACCESS_DENIED", "Access denied"
+	}
+	httpjson.Error(w, status, code, message, httpjson.RequestID(r.Context()), details)
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/outbox"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/staff"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/tickets"
+	bottransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/bot"
 	webtransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/web"
 )
 
@@ -34,6 +35,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		}
 	}()
 	var authHandler *webtransport.Handler
+	var botHandler *bottransport.Handler
 	if cfg.Auth.Secret != "" {
 		authCfg := auth.DefaultConfig(cfg.Auth.Secret)
 		if cfg.Auth.JWTIssuer != "" {
@@ -102,6 +104,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 			return errors.New("initialize tickets service")
 		}
 		authHandler = webtransport.NewHandlerWithTickets(authService, companyService, staffService, ticketService, logger)
+		botHandler = bottransport.NewHandler(ticketService, logger)
 	}
 
 	listener, err := net.Listen("tcp", cfg.Server.HTTPAddr)
@@ -109,9 +112,9 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		return errors.New("listen: address unavailable")
 	}
 	server := &http.Server{
-		Handler: NewRouterWithAuth(func(readyCtx context.Context) error {
+		Handler: NewRouterWithServices(func(readyCtx context.Context) error {
 			return database.Ready(readyCtx, db)
-		}, cfg.Server.ReadinessTimeout, logger, authHandler),
+		}, cfg.Server.ReadinessTimeout, logger, authHandler, botHandler),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout,
 		IdleTimeout:       cfg.Server.IdleTimeout,
 	}

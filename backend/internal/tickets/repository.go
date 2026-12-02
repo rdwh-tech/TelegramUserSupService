@@ -8,6 +8,15 @@ import (
 )
 
 type Repository interface {
+	BotAuth(context.Context, string) (BotAuth, error)
+	LockIdempotency(context.Context, uuid.UUID, uuid.UUID) error
+	GetIdempotency(context.Context, uuid.UUID, uuid.UUID) (*IdempotencyResult, error)
+	SaveIdempotency(context.Context, uuid.UUID, uuid.UUID, string, []byte, uuid.UUID) error
+	UpsertClient(context.Context, uuid.UUID, CreateInput) (Client, error)
+	CreateSettings(context.Context, uuid.UUID) (TicketSettings, error)
+	ActiveForClient(context.Context, uuid.UUID, uuid.UUID) (*Ticket, error)
+	CreateBotTicket(context.Context, Ticket, TicketSettings) (Ticket, error)
+	SaveReopen(context.Context, Ticket, time.Time) error
 	WithinCompany(context.Context, uuid.UUID, func(Repository) error) error
 	ListQueue(context.Context, uuid.UUID, string) ([]Ticket, error)
 	ActiveForOperator(context.Context, uuid.UUID, uuid.UUID) (*Ticket, error)

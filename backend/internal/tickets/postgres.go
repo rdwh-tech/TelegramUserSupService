@@ -98,7 +98,10 @@ func (r *PostgresRepository) SaveAssignment(ctx context.Context, companyID, tick
 
 func (r *PostgresRepository) AddStatusChange(ctx context.Context, change StatusChange) error {
 	row := models.TicketStatusHistory{ID: uuid.New(), TicketID: change.TicketID, NewStatus: models.TicketStatus(change.NewStatus),
-		ChangedByUserID: &change.UserID, TriggerType: models.StatusTriggerType(change.Trigger), CreatedAt: change.CreatedAt, Comment: change.Comment}
+		TriggerType: models.StatusTriggerType(change.Trigger), CreatedAt: change.CreatedAt, Comment: change.Comment}
+	if change.UserID != uuid.Nil {
+		row.ChangedByUserID = &change.UserID
+	}
 	old := models.TicketStatus(change.OldStatus)
 	row.OldStatus = &old
 	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
