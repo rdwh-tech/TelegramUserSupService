@@ -4,6 +4,10 @@ package tickets
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -202,5 +206,115 @@ func TestPostgresRepositoryScopesQueueAndLoadsClient(t *testing.T) {
 	}
 	if requestRating {
 		t.Fatal("rated ticket requested another rating")
+	}
+	serviceToken := strings.Repeat("s", 40)
+	tokenHash := sha256.Sum256([]byte(serviceToken))
+	if err := db.Exec(`INSERT INTO bot_service_tokens(company_id, token_hash) VALUES (?, ?)`, companyID, hex.EncodeToString(tokenHash[:])).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AuthenticateBot(context.Background(), "invalid"); err != ErrInvalidServiceToken {
+		t.Fatalf("invalid bot token: %v", err)
+	}
+	if id, err := service.AuthenticateBot(context.Background(), serviceToken); err != nil || id != companyID {
+		t.Fatalf("bot authentication: company=%s error=%v", id, err)
+	}
+	if err := db.Exec(`UPDATE bot_service_tokens SET revoked_at = now() WHERE company_id = ?`, companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AuthenticateBot(context.Background(), serviceToken); err != ErrInvalidServiceToken {
+		t.Fatalf("revoked bot token: %v", err)
+	}
+	if err := db.Exec(`UPDATE bot_service_tokens SET revoked_at = NULL WHERE company_id = ?`, companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`UPDATE companies SET is_active = false WHERE id = ?`, companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AuthenticateBot(context.Background(), serviceToken); err != ErrCompanyInactive {
+		t.Fatalf("inactive company bot authentication: %v", err)
+	}
+	if err := db.Exec(`UPDATE companies SET is_active = true WHERE id = ?`, companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`UPDATE company_schedule_versions SET schedule = (
+		SELECT jsonb_agg(jsonb_build_object('day_of_week', d, 'is_working_day', d < 6,
+		'start_time', '09:00', 'end_time', '18:00', 'timezone', 'Europe/Moscow') ORDER BY d)
+		FROM generate_series(1, 7) AS d) WHERE id = ?`, scheduleID).Error; err != nil {
+		t.Fatal(err)
+	}
+	key := uuid.New()
+	name := "Client"
+	create := CreateInput{TelegramUserID: 99, TelegramChatID: 100, FullName: &name, IdempotencyKey: key}
+	created, err := service.CreateBotTicket(context.Background(), companyID, create)
+	if err != nil || created.Status != "new" || created.TicketNumber == 0 {
+		t.Fatalf("created bot ticket=%+v err=%v", created, err)
+	}
+	var createdPayload []byte
+	if err := db.Raw(`SELECT payload FROM outbox_events WHERE aggregate_id = ? AND event_type = 'ticket.created'`, created.TicketID).Row().Scan(&createdPayload); err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Schedule struct {
+			Days []map[string]any `json:"days"`
+		} `json:"schedule"`
+		SLAPolicy struct {
+			L1 struct {
+				FRT int `json:"frt_limit_minutes"`
+			} `json:"l1"`
+		} `json:"sla_policy"`
+	}
+	if err := json.Unmarshal(createdPayload, &payload); err != nil || len(payload.Schedule.Days) != 7 || payload.SLAPolicy.L1.FRT <= 0 {
+		t.Fatalf("created event snapshot=%s err=%v", createdPayload, err)
+	}
+	replayed, err := service.CreateBotTicket(context.Background(), companyID, create)
+	if err != nil || replayed.TicketID != created.TicketID || replayed.TicketNumber != created.TicketNumber {
+		t.Fatalf("replayed bot ticket=%+v err=%v", replayed, err)
+	}
+	create.IdempotencyKey = uuid.New()
+	if _, err := service.CreateBotTicket(context.Background(), companyID, create); !errors.Is(err, ErrClientActive) {
+		t.Fatalf("duplicate active client ticket: %v", err)
+	}
+	var botTicketCount int64
+	if err := db.Raw(`SELECT count(*) FROM tickets WHERE id = ?`, created.TicketID).Scan(&botTicketCount).Error; err != nil || botTicketCount != 1 {
+		t.Fatalf("bot ticket count=%d err=%v", botTicketCount, err)
+	}
+	if err := db.Exec(`UPDATE tickets SET status = 'closed', closed_at = now() WHERE id = ?`, created.TicketID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`UPDATE ticket_cycles SET closed_at = now() WHERE ticket_id = ?`, created.TicketID).Error; err != nil {
+		t.Fatal(err)
+	}
+	create.IdempotencyKey = key
+	if again, err := service.CreateBotTicket(context.Background(), companyID, create); err != nil || again.TicketID != created.TicketID {
+		t.Fatalf("replay after closure=%+v err=%v", again, err)
+	}
+	reopened, err := service.ReopenBotTicket(context.Background(), companyID, created.TicketID)
+	if err != nil || reopened.Status != "new" || reopened.EscalationLevel != "l1" {
+		t.Fatalf("reopened bot ticket=%+v err=%v", reopened, err)
+	}
+	var cycleCount int64
+	if err := db.Raw(`SELECT count(*) FROM ticket_cycles WHERE ticket_id = ?`, created.TicketID).Scan(&cycleCount).Error; err != nil || cycleCount != 2 {
+		t.Fatalf("reopened ticket cycles=%d err=%v", cycleCount, err)
+	}
+	if _, err := service.ReopenBotTicket(context.Background(), companyID, created.TicketID); err != ErrReopenNotAllowed {
+		t.Fatalf("double reopen: %v", err)
+	}
+	freshCompanyID, freshPolicyID := uuid.New(), uuid.New()
+	if err := db.Exec(`INSERT INTO companies(id, name) VALUES (?, 'Fresh company')`, freshCompanyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO company_sla_policies(id, company_id, version) VALUES (?, ?, 1)`, freshPolicyID, freshCompanyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO company_schedules(company_id, day_of_week, is_working_day, start_time, end_time, timezone)
+		SELECT ?, d, d < 6, '09:00', '18:00', 'Europe/Moscow' FROM generate_series(1, 7) AS d`, freshCompanyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateBotTicket(context.Background(), freshCompanyID, CreateInput{TelegramUserID: 101, TelegramChatID: 102, FullName: &name, IdempotencyKey: uuid.New()}); err != nil {
+		t.Fatalf("fresh company ticket without preexisting schedule snapshot: %v", err)
+	}
+	var snapshotCount int64
+	if err := db.Raw(`SELECT count(*) FROM company_schedule_versions WHERE company_id = ?`, freshCompanyID).Scan(&snapshotCount).Error; err != nil || snapshotCount != 1 {
+		t.Fatalf("fresh company schedule snapshots=%d err=%v", snapshotCount, err)
 	}
 }

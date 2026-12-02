@@ -14,18 +14,21 @@ import (
 )
 
 type fakeRepo struct {
-	company   uuid.UUID
-	line      string
-	called    int
-	ticket    Ticket
-	active    bool
-	events    []IntegrationEvent
-	history   []StatusChange
-	assigned  bool
-	role      string
-	closed    bool
-	escalated bool
-	rated     bool
+	company     uuid.UUID
+	line        string
+	called      int
+	ticket      Ticket
+	active      bool
+	events      []IntegrationEvent
+	history     []StatusChange
+	assigned    bool
+	role        string
+	closed      bool
+	escalated   bool
+	rated       bool
+	idempotency *IdempotencyResult
+	created     int
+	reopened    bool
 }
 
 func (r *fakeRepo) LockOperator(_ context.Context, companyID, operatorID uuid.UUID) (Operator, error) {
@@ -62,6 +65,44 @@ func (r *fakeRepo) SaveClosure(context.Context, Ticket, uuid.UUID, time.Time) er
 	return nil
 }
 func (r *fakeRepo) HasRating(context.Context, uuid.UUID) (bool, error) { return r.rated, nil }
+func (r *fakeRepo) BotAuth(context.Context, string) (BotAuth, error) {
+	return BotAuth{CompanyID: r.company, Active: true}, nil
+}
+func (r *fakeRepo) LockIdempotency(context.Context, uuid.UUID, uuid.UUID) error { return nil }
+func (r *fakeRepo) GetIdempotency(context.Context, uuid.UUID, uuid.UUID) (*IdempotencyResult, error) {
+	return r.idempotency, nil
+}
+
+func (r *fakeRepo) SaveIdempotency(_ context.Context, _, _ uuid.UUID, hash string, body []byte, _ uuid.UUID) error {
+	r.idempotency = &IdempotencyResult{RequestHash: hash, Response: body}
+	return nil
+}
+func (r *fakeRepo) UpsertClient(_ context.Context, companyID uuid.UUID, in CreateInput) (Client, error) {
+	return Client{ID: uuid.New(), CompanyID: companyID, TelegramUserID: in.TelegramUserID, TelegramChatID: in.TelegramChatID}, nil
+}
+func (r *fakeRepo) CreateSettings(context.Context, uuid.UUID) (TicketSettings, error) {
+	days := make([]map[string]any, 7)
+	for i := range days {
+		days[i] = map[string]any{"day_of_week": i + 1, "is_working_day": true, "start_time": "09:00", "end_time": "18:00", "timezone": "Europe/Moscow"}
+	}
+	schedule, _ := json.Marshal(days)
+	return TicketSettings{PolicyID: uuid.New(), PolicyVersion: 1, ScheduleVersionID: uuid.New(), Schedule: schedule}, nil
+}
+func (r *fakeRepo) ActiveForClient(context.Context, uuid.UUID, uuid.UUID) (*Ticket, error) {
+	if r.active {
+		return &Ticket{ID: r.ticket.ID, TicketNumber: r.ticket.TicketNumber, Status: "new"}, nil
+	}
+	return nil, nil
+}
+func (r *fakeRepo) CreateBotTicket(_ context.Context, ticket Ticket, _ TicketSettings) (Ticket, error) {
+	r.created++
+	ticket.TicketNumber = 1
+	return ticket, nil
+}
+func (r *fakeRepo) SaveReopen(context.Context, Ticket, time.Time) error {
+	r.reopened = true
+	return nil
+}
 
 func (r *fakeRepo) WithinCompany(_ context.Context, id uuid.UUID, fn func(Repository) error) error {
 	r.company = id
@@ -194,5 +235,51 @@ func TestCloseRecordsNotesAndRatingDecision(t *testing.T) {
 	repo.ticket.Status = "closed"
 	if _, err := service.Close(context.Background(), p, ticketID, nil); !errors.Is(err, ErrAccessDenied) || repo.closed {
 		t.Fatalf("closed ticket: %v", err)
+	}
+}
+
+func TestCreateBotTicketIdempotencyAndActiveClient(t *testing.T) {
+	companyID, key := uuid.New(), uuid.New()
+	repo := &fakeRepo{}
+	service, _ := NewService(repo, nil)
+	name := "Client"
+	in := CreateInput{TelegramUserID: 11, TelegramChatID: 22, FullName: &name, IdempotencyKey: key}
+	missingName := in
+	missingName.FullName = nil
+	if _, err := service.CreateBotTicket(context.Background(), companyID, missingName); !errors.Is(err, ErrValidation) {
+		t.Fatalf("missing full name: %v", err)
+	}
+	first, err := service.CreateBotTicket(context.Background(), companyID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.CreateBotTicket(context.Background(), companyID, in)
+	if err != nil || second.TicketID != first.TicketID || repo.created != 1 || len(repo.events) != 1 || repo.events[0].RoutingKey != "analytics.ticket.created" {
+		t.Fatalf("idempotent creation: first=%+v second=%+v err=%v created=%d events=%+v", first, second, err, repo.created, repo.events)
+	}
+	in.TelegramChatID = 33
+	if _, err := service.CreateBotTicket(context.Background(), companyID, in); !errors.Is(err, ErrValidation) || repo.created != 1 {
+		t.Fatalf("changed idempotency request: %v", err)
+	}
+	repo.idempotency = nil
+	repo.active = true
+	in.IdempotencyKey = uuid.New()
+	if _, err := service.CreateBotTicket(context.Background(), companyID, in); !errors.Is(err, ErrClientActive) || repo.created != 1 {
+		t.Fatalf("active client ticket: %v", err)
+	}
+}
+
+func TestReopenBotTicketRecordsNewCycleAndEvents(t *testing.T) {
+	companyID, ticketID := uuid.New(), uuid.New()
+	repo := &fakeRepo{ticket: Ticket{ID: ticketID, CompanyID: companyID, TicketNumber: 7, Status: "closed", EscalationLevel: "l2", CurrentCycleNumber: 1, Client: Client{TelegramChatID: 22}}}
+	service, _ := NewService(repo, nil)
+	result, err := service.ReopenBotTicket(context.Background(), companyID, ticketID)
+	if err != nil || !repo.reopened || result.Status != "new" || result.EscalationLevel != "l1" || len(repo.history) != 1 || repo.history[0].Trigger != "client_reopen" || len(repo.events) != 2 {
+		t.Fatalf("reopen: result=%+v err=%v history=%+v events=%+v", result, err, repo.history, repo.events)
+	}
+	repo.reopened = false
+	repo.ticket.Status = "in_progress"
+	if _, err := service.ReopenBotTicket(context.Background(), companyID, ticketID); !errors.Is(err, ErrReopenNotAllowed) || repo.reopened {
+		t.Fatalf("open ticket reopened: %v", err)
 	}
 }
