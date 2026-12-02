@@ -32,16 +32,8 @@ func (s *Service) AuthenticateBot(ctx context.Context, token string) (uuid.UUID,
 }
 
 func (s *Service) CreateBotTicket(ctx context.Context, companyID uuid.UUID, in CreateInput) (BotTicketResult, error) {
-	if companyID == uuid.Nil || in.TelegramUserID <= 0 || in.TelegramChatID <= 0 || in.IdempotencyKey == uuid.Nil || in.FullName == nil {
+	if companyID == uuid.Nil || in.IdempotencyKey == uuid.Nil || normalizeClientInput(&in.ClientInput) != nil {
 		return BotTicketResult{}, ErrValidation
-	}
-	for _, field := range []*string{in.Username, in.FullName} {
-		if field != nil {
-			*field = strings.TrimSpace(*field)
-			if utf8.RuneCountInString(*field) > 255 {
-				return BotTicketResult{}, ErrValidation
-			}
-		}
 	}
 	canonical, _ := json.Marshal(struct {
 		UserID, ChatID     int64
@@ -67,7 +59,7 @@ func (s *Service) CreateBotTicket(ctx context.Context, companyID uuid.UUID, in C
 			replay = true
 			return json.Unmarshal(saved.Response, &result)
 		}
-		client, err := repo.UpsertClient(ctx, companyID, in)
+		client, _, err := repo.UpsertClient(ctx, companyID, in.ClientInput)
 		if err != nil {
 			return err
 		}
@@ -124,6 +116,76 @@ func (s *Service) CreateBotTicket(ctx context.Context, companyID uuid.UUID, in C
 		return BotTicketResult{}, err
 	}
 	s.log.Info("bot ticket created", "request_id", requestctx.RequestID(ctx), "ticket_id", result.TicketID, "replay", replay)
+	return result, nil
+}
+
+func normalizeClientInput(in *ClientInput) error {
+	if in == nil || in.TelegramUserID <= 0 || in.TelegramChatID <= 0 || in.FullName == nil {
+		return ErrValidation
+	}
+	for _, field := range []*string{in.Username, in.FullName} {
+		if field != nil {
+			*field = strings.TrimSpace(*field)
+			if utf8.RuneCountInString(*field) > 255 {
+				return ErrValidation
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) UpsertBotClient(ctx context.Context, companyID uuid.UUID, in ClientInput) (BotClientResult, error) {
+	if companyID == uuid.Nil || normalizeClientInput(&in) != nil {
+		return BotClientResult{}, ErrValidation
+	}
+	var result BotClientResult
+	err := s.repo.WithinCompany(ctx, companyID, func(repo Repository) error {
+		client, created, err := repo.UpsertClient(ctx, companyID, in)
+		if err != nil {
+			return err
+		}
+		result = BotClientResult{ClientID: client.ID, TelegramUserID: client.TelegramUserID, Created: created}
+		return nil
+	})
+	if err != nil {
+		return BotClientResult{}, err
+	}
+	s.log.Info("bot client upserted", "request_id", requestctx.RequestID(ctx), "client_id", result.ClientID, "created", result.Created)
+	return result, nil
+}
+
+func (s *Service) GetBotClientContext(ctx context.Context, companyID uuid.UUID, telegramUserID int64) (BotClientContext, error) {
+	if companyID == uuid.Nil || telegramUserID <= 0 {
+		return BotClientContext{}, ErrValidation
+	}
+	var result BotClientContext
+	err := s.repo.WithinCompany(ctx, companyID, func(repo Repository) error {
+		client, err := repo.ClientByTelegramID(ctx, companyID, telegramUserID)
+		if err != nil || client == nil {
+			return err
+		}
+		result.ClientID = &client.ID
+		active, err := repo.ActiveForClient(ctx, companyID, client.ID)
+		if err != nil {
+			return err
+		}
+		if active != nil {
+			result.ActiveTicket = &BotTicketContext{TicketID: active.ID, TicketNumber: active.TicketNumber,
+				Status: active.Status, EscalationLevel: active.EscalationLevel, CreatedAt: active.CreatedAt}
+		}
+		pending, err := repo.PendingRatingForClient(ctx, companyID, client.ID)
+		if err != nil {
+			return err
+		}
+		if pending != nil && pending.ClosedAt != nil {
+			result.PendingRating = &BotPendingRating{TicketID: pending.ID, TicketNumber: pending.TicketNumber, ClosedAt: *pending.ClosedAt}
+		}
+		return nil
+	})
+	if err != nil {
+		return BotClientContext{}, err
+	}
+	s.log.Debug("bot client context loaded", "request_id", requestctx.RequestID(ctx), "company_id", companyID, "known", result.ClientID != nil)
 	return result, nil
 }
 

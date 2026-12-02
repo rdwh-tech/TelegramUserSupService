@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -17,6 +18,8 @@ import (
 
 type TicketService interface {
 	AuthenticateBot(context.Context, string) (uuid.UUID, error)
+	UpsertBotClient(context.Context, uuid.UUID, tickets.ClientInput) (tickets.BotClientResult, error)
+	GetBotClientContext(context.Context, uuid.UUID, int64) (tickets.BotClientContext, error)
 	CreateBotTicket(context.Context, uuid.UUID, tickets.CreateInput) (tickets.BotTicketResult, error)
 	ReopenBotTicket(context.Context, uuid.UUID, uuid.UUID) (tickets.BotTicketResult, error)
 }
@@ -37,8 +40,66 @@ func NewHandler(service TicketService, log *slog.Logger) *Handler {
 }
 
 func (h *Handler) Routes(r chi.Router) {
+	r.Put("/internal/bot/v1/clients/{telegram_user_id}", h.upsertClient)
+	r.Get("/internal/bot/v1/clients/{telegram_user_id}/context", h.clientContext)
 	r.Post("/internal/bot/v1/tickets", h.create)
 	r.Post("/internal/bot/v1/tickets/{ticket_id}/reopen", h.reopen)
+}
+
+func telegramUserID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "telegram_user_id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, tickets.ErrValidation
+	}
+	return id, nil
+}
+
+func (h *Handler) upsertClient(w http.ResponseWriter, r *http.Request) {
+	companyID, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	id, err := telegramUserID(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var body struct {
+		TelegramChatID int64   `json:"telegram_chat_id"`
+		Username       *string `json:"username"`
+		FullName       *string `json:"full_name"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := decode(r, &body); err != nil {
+		writeError(w, r, tickets.ErrValidation)
+		return
+	}
+	result, err := h.service.UpsertBotClient(r.Context(), companyID, tickets.ClientInput{
+		TelegramUserID: id, TelegramChatID: body.TelegramChatID, Username: body.Username, FullName: body.FullName})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	h.log.Info("bot client request handled", "request_id", httpjson.RequestID(r.Context()), "client_id", result.ClientID)
+	httpjson.Write(w, http.StatusOK, result)
+}
+
+func (h *Handler) clientContext(w http.ResponseWriter, r *http.Request) {
+	companyID, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	id, err := telegramUserID(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	result, err := h.service.GetBotClientContext(r.Context(), companyID, id)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, result)
 }
 
 func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -77,10 +138,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, tickets.ErrValidation)
 		return
 	}
-	result, err := h.service.CreateBotTicket(r.Context(), companyID, tickets.CreateInput{
+	result, err := h.service.CreateBotTicket(r.Context(), companyID, tickets.CreateInput{ClientInput: tickets.ClientInput{
 		TelegramUserID: body.TelegramUserID, TelegramChatID: body.TelegramChatID, Username: body.Username,
-		FullName: body.FullName, IdempotencyKey: key,
-	})
+		FullName: body.FullName}, IdempotencyKey: key})
 	if err != nil {
 		writeError(w, r, err)
 		return

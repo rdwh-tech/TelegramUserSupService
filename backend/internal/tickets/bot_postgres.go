@@ -52,17 +52,39 @@ func (r *PostgresRepository) SaveIdempotency(ctx context.Context, companyID, key
 	return nil
 }
 
-func (r *PostgresRepository) UpsertClient(ctx context.Context, companyID uuid.UUID, in CreateInput) (Client, error) {
-	var row models.Client
+func (r *PostgresRepository) UpsertClient(ctx context.Context, companyID uuid.UUID, in ClientInput) (Client, bool, error) {
+	var row struct {
+		ID             uuid.UUID
+		CompanyID      uuid.UUID
+		TelegramUserID int64
+		TelegramChatID int64
+		Username       *string
+		FullName       *string
+		CreatedAt      time.Time
+		Created        bool
+	}
 	err := r.db.WithContext(ctx).Raw(`INSERT INTO clients(company_id, telegram_user_id, telegram_chat_id, username, full_name)
 		VALUES (?, ?, ?, ?, ?) ON CONFLICT (company_id, telegram_user_id)
 		DO UPDATE SET telegram_chat_id = EXCLUDED.telegram_chat_id, username = EXCLUDED.username, full_name = EXCLUDED.full_name
-		RETURNING id, company_id, telegram_user_id, telegram_chat_id, username, full_name, created_at`,
+		RETURNING id, company_id, telegram_user_id, telegram_chat_id, username, full_name, created_at, (xmax = 0) AS created`,
 		companyID, in.TelegramUserID, in.TelegramChatID, in.Username, in.FullName).Scan(&row).Error
 	if err != nil {
-		return Client{}, r.failure(ctx, "upsert bot client", err)
+		return Client{}, false, r.failure(ctx, "upsert bot client", err)
 	}
 	return Client{ID: row.ID, CompanyID: row.CompanyID, TelegramUserID: row.TelegramUserID, TelegramChatID: row.TelegramChatID,
+		Username: row.Username, FullName: row.FullName, CreatedAt: row.CreatedAt}, row.Created, nil
+}
+
+func (r *PostgresRepository) ClientByTelegramID(ctx context.Context, companyID uuid.UUID, telegramUserID int64) (*Client, error) {
+	var row models.Client
+	err := r.db.WithContext(ctx).Where("company_id = ? AND telegram_user_id = ?", companyID, telegramUserID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, r.failure(ctx, "load bot client", err)
+	}
+	return &Client{ID: row.ID, CompanyID: row.CompanyID, TelegramUserID: row.TelegramUserID, TelegramChatID: row.TelegramChatID,
 		Username: row.Username, FullName: row.FullName, CreatedAt: row.CreatedAt}, nil
 }
 
@@ -75,7 +97,22 @@ func (r *PostgresRepository) ActiveForClient(ctx context.Context, companyID, cli
 	if err != nil {
 		return nil, r.failure(ctx, "check active client ticket", err)
 	}
-	return &Ticket{ID: row.ID, TicketNumber: row.TicketNumber, Status: string(row.Status)}, nil
+	return &Ticket{ID: row.ID, TicketNumber: row.TicketNumber, Status: string(row.Status), EscalationLevel: string(row.EscalationLevel), CreatedAt: row.CreatedAt}, nil
+}
+
+func (r *PostgresRepository) PendingRatingForClient(ctx context.Context, companyID, clientID uuid.UUID) (*Ticket, error) {
+	var row models.Ticket
+	result := r.db.WithContext(ctx).Raw(`SELECT t.id, t.ticket_number, t.closed_at FROM tickets t
+		LEFT JOIN ticket_ratings rating ON rating.ticket_id = t.id
+		WHERE t.company_id = ? AND t.client_id = ? AND t.status = 'closed' AND t.closed_at IS NOT NULL
+		AND rating.ticket_id IS NULL ORDER BY t.closed_at DESC, t.id DESC LIMIT 1`, companyID, clientID).Scan(&row)
+	if result.Error != nil {
+		return nil, r.failure(ctx, "load pending rating", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return nil, nil
+	}
+	return &Ticket{ID: row.ID, TicketNumber: row.TicketNumber, ClosedAt: row.ClosedAt}, nil
 }
 
 func (r *PostgresRepository) CreateSettings(ctx context.Context, companyID uuid.UUID) (TicketSettings, error) {

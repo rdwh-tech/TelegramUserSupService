@@ -78,12 +78,42 @@ type BotAuth struct {
 	Active    bool
 }
 
-type CreateInput struct {
+type ClientInput struct {
 	TelegramUserID int64
 	TelegramChatID int64
 	Username       *string
 	FullName       *string
+}
+
+type CreateInput struct {
+	ClientInput
 	IdempotencyKey uuid.UUID
+}
+
+type BotClientResult struct {
+	ClientID       uuid.UUID `json:"client_id"`
+	TelegramUserID int64     `json:"telegram_user_id"`
+	Created        bool      `json:"created"`
+}
+
+type BotTicketContext struct {
+	TicketID        uuid.UUID `json:"ticket_id"`
+	TicketNumber    int64     `json:"ticket_number"`
+	Status          string    `json:"status"`
+	EscalationLevel string    `json:"escalation_level"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+type BotPendingRating struct {
+	TicketID     uuid.UUID `json:"ticket_id"`
+	TicketNumber int64     `json:"ticket_number"`
+	ClosedAt     time.Time `json:"closed_at"`
+}
+
+type BotClientContext struct {
+	ClientID      *uuid.UUID        `json:"client_id"`
+	ActiveTicket  *BotTicketContext `json:"active_ticket"`
+	PendingRating *BotPendingRating `json:"pending_rating"`
 }
 
 type BotTicketResult struct {

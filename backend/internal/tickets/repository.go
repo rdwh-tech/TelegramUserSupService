@@ -12,7 +12,9 @@ type Repository interface {
 	LockIdempotency(context.Context, uuid.UUID, uuid.UUID) error
 	GetIdempotency(context.Context, uuid.UUID, uuid.UUID) (*IdempotencyResult, error)
 	SaveIdempotency(context.Context, uuid.UUID, uuid.UUID, string, []byte, uuid.UUID) error
-	UpsertClient(context.Context, uuid.UUID, CreateInput) (Client, error)
+	UpsertClient(context.Context, uuid.UUID, ClientInput) (Client, bool, error)
+	ClientByTelegramID(context.Context, uuid.UUID, int64) (*Client, error)
+	PendingRatingForClient(context.Context, uuid.UUID, uuid.UUID) (*Ticket, error)
 	CreateSettings(context.Context, uuid.UUID) (TicketSettings, error)
 	ActiveForClient(context.Context, uuid.UUID, uuid.UUID) (*Ticket, error)
 	CreateBotTicket(context.Context, Ticket, TicketSettings) (Ticket, error)
