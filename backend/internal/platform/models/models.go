@@ -256,6 +256,7 @@ type Client struct {
 	TelegramChatID int64     `gorm:"not null"`
 	Username       *string   `gorm:"type:varchar(255)"`
 	FullName       *string   `gorm:"type:varchar(255)"`
+	CreatedAt      time.Time `gorm:"not null;default:now()"`
 }
 
 func (Client) TableName() string { return "clients" }
