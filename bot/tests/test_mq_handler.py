@@ -1,6 +1,6 @@
 import unittest
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from bot import texts
@@ -120,10 +120,50 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         self.bot.send_message.assert_not_awaited()
 
     async def test_unimplemented_business_event_is_not_silently_acked(self):
-        event = self.event("message.operator")
+        event = self.event("company.config_updated")
         with self.assertRaises(NotImplementedError):
             await self.handler(event)
         self.bot.send_message.assert_not_awaited()
+
+    async def test_operator_message_is_forwarded_to_delivery(self):
+        api = Mock()
+        handler = BotEventHandler(bot=self.bot, fsm=self.fsm, api=api)
+        event = self.event("message.operator")
+        event.payload.update(
+            message_id=str(uuid4()), content="Hello", attachments=[]
+        )
+
+        with patch(
+            "bot.services.mq_handler.deliver_operator_message", new_callable=AsyncMock
+        ) as deliver:
+            await handler(event)
+
+        deliver.assert_awaited_once_with(
+            bot=self.bot, api=api, payload=event.payload, chat_id=123
+        )
+        self.fsm.get_context.assert_not_called()
+
+    async def test_operator_message_without_api_is_not_silently_acked(self):
+        event = self.event("message.operator")
+        with self.assertRaises(RuntimeError):
+            await self.handler(event)
+        self.bot.send_message.assert_not_awaited()
+
+    async def test_operator_message_validates_ticket_before_delivery(self):
+        api = Mock()
+        handler = BotEventHandler(bot=self.bot, fsm=self.fsm, api=api)
+        event = self.event("message.operator")
+        event.payload["ticket_number"] = "1042"
+        with (
+            patch(
+                "bot.services.mq_handler.deliver_operator_message",
+                new_callable=AsyncMock,
+            ) as deliver,
+            self.assertRaises(InvalidPayloadError),
+        ):
+            await handler(event)
+
+        deliver.assert_not_awaited()
 
     async def test_send_failure_is_not_swallowed(self):
         event = self.event("ticket.closed")

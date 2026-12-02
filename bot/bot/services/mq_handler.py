@@ -7,6 +7,7 @@ from bot.keyboards.csat import csat_keyboard
 from bot.states import BotState
 
 from .mq_events import BotEvent
+from .operator_delivery import deliver_operator_message
 
 logger = logging.getLogger(__name__)
 
@@ -39,18 +40,28 @@ class BotEventHandler:
 
     bot: object
     fsm: object
+    api: object | None = None
 
     async def __call__(self, event: BotEvent) -> None:
         if event.event_type not in {
             "ticket.taken",
             "ticket.escalated",
             "ticket.closed",
+            "message.operator",
         }:
             raise NotImplementedError(
                 f"MQ business handler for {event.event_type} is not implemented"
             )
 
         chat_id, ticket_id, ticket_number = _required_ticket(event.payload)
+
+        if event.event_type == "message.operator":
+            if self.api is None:
+                raise RuntimeError("message.operator requires an API client")
+            await deliver_operator_message(
+                bot=self.bot, api=self.api, payload=event.payload, chat_id=chat_id
+            )
+            return
 
         if event.event_type == "ticket.taken":
             await self.bot.send_message(chat_id, texts.OPERATOR_CONNECTED)
