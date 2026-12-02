@@ -33,6 +33,7 @@ func createAPIOneSchema(t *testing.T, db *gorm.DB) {
 		`CREATE UNIQUE INDEX idx_message_attachments_telegram_file_id ON message_attachments(telegram_file_id)`,
 		`ALTER TABLE ticket_sla_metrics RENAME COLUMN calculated_at TO last_calculated_at`,
 		`ALTER TABLE audit_logs ALTER COLUMN company_id SET NOT NULL`,
+		`ALTER TABLE clients DROP COLUMN created_at`,
 		`ALTER TABLE users DROP CONSTRAINT chk_user_company_role`,
 		`ALTER TABLE users ADD CONSTRAINT chk_user_company_role CHECK ((company_id IS NULL AND role = 'unassigned_operator') OR (company_id IS NOT NULL AND role <> 'unassigned_operator'))`,
 		`DROP INDEX idx_uq_active_ticket_per_operator`,
@@ -126,8 +127,8 @@ func TestBaselineMigrationRerun(t *testing.T) {
 	if err := db.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'").Scan(&tableCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if tableCount != 25 {
-		t.Fatalf("got %d migrated tables, want 25", tableCount)
+	if tableCount != 26 {
+		t.Fatalf("got %d migrated tables, want 26", tableCount)
 	}
 	var markerCount int64
 	if err := db.Raw("SELECT count(*) FROM companies WHERE name = ?", marker).Scan(&markerCount).Error; err != nil {
@@ -238,7 +239,7 @@ func TestAPIOneSchemaUpgradesWithoutLosingData(t *testing.T) {
 	if err := db.Raw(`SELECT version FROM schema_migrations ORDER BY version`).Scan(&versions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(versions) != "[1 2 3]" {
+	if fmt.Sprint(versions) != "[1 2 3 4 5]" {
 		t.Fatalf("migration versions=%v", versions)
 	}
 	var authAttemptsTable bool

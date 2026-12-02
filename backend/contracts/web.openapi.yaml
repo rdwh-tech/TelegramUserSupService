@@ -85,9 +85,9 @@ paths:
       operationId: rejectInvitation
       responses: { '204': { description: Rejected }, default: { $ref: '#/components/responses/Error' } }
   /tickets/queue/l1:
-    get: { operationId: listL1Queue, responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
+    get: { operationId: listL1Queue, description: Unassigned new L1 tickets in the user's company; admin and L1 operator only., responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/queue/l2:
-    get: { operationId: listL2Queue, responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
+    get: { operationId: listL2Queue, description: Unassigned escalated in-progress L2 tickets in the user's company; admin and L2 operator only., responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/my-active:
     get:
       operationId: getMyActiveTicket
@@ -97,18 +97,20 @@ paths:
     get: { operationId: getTicket, responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/{ticketId}/assign:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]
-    post: { operationId: assignTicket, responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: assignTicket, description: Assigns an unclaimed ticket to an available operator on the matching line and atomically records history and outbox events., responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/{ticketId}/escalate:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]
     post:
       operationId: escalateTicket
-      requestBody: { content: { application/json: { schema: { type: object, properties: { reason: { type: string } } } } } }
+      description: Assigned L1 operator moves the ticket to the unassigned L2 queue, updates the SLA cycle and publishes recipient-specific events.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { reason: { type: string, maxLength: 1000 } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } }
   /tickets/{ticketId}/close:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]
     post:
       operationId: closeTicket
-      requestBody: { content: { application/json: { schema: { type: object, properties: { resolutionNotes: { type: string } } } } } }
+      description: Assigned operator closes the ticket and its SLA cycle, records the transition and publishes recipient-specific events.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { resolutionNotes: { type: string, maxLength: 2000 } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } }
   /tickets/{ticketId}/messages:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]

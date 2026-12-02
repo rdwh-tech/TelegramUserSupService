@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	bottransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/bot"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/transport/httpjson"
 	webtransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/web"
 )
@@ -17,6 +18,10 @@ func NewRouter(checkReady func(context.Context) error, readinessTimeout time.Dur
 }
 
 func NewRouterWithAuth(checkReady func(context.Context) error, readinessTimeout time.Duration, logger *slog.Logger, authHandler *webtransport.Handler) http.Handler {
+	return NewRouterWithServices(checkReady, readinessTimeout, logger, authHandler, nil)
+}
+
+func NewRouterWithServices(checkReady func(context.Context) error, readinessTimeout time.Duration, logger *slog.Logger, authHandler *webtransport.Handler, botHandler *bottransport.Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(RequestID)
 	r.Use(AccessLog(logger))
@@ -45,6 +50,9 @@ func NewRouterWithAuth(checkReady func(context.Context) error, readinessTimeout 
 	})
 	if authHandler != nil {
 		authHandler.Routes(r)
+	}
+	if botHandler != nil {
+		botHandler.Routes(r)
 	}
 	return r
 }

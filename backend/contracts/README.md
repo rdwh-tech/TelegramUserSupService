@@ -23,6 +23,8 @@ Internal HTTP and RabbitMQ fields use snake_case. Public panel DTOs preserve the
 
 ## Integration notes for bot and analytics teams
 
+- The bot sends its company service token as `Authorization: Bearer <token>` to ticket creation and reopen. Provision a random token of at least 32 characters in the bot's `SERVICE_TOKEN` configuration and insert its SHA-256 hex digest with the company ID into `bot_service_tokens`; only the digest is stored. Revoke it by setting `revoked_at`. The Telegram bot token is a separate credential.
+- Ticket creation requires a UUID `Idempotency-Key`. Retrying the same request with that key returns the original `201` response, even after the ticket is closed. Reusing the key with different client data returns `422`.
 - SLA result timestamps use `calculated_at`.
 - Reopened tickets require cycle-aware history and aggregation; prior breaches are retained.
 - Consumers must handle late and out-of-order events. A late `ticket.created` fills missing snapshot state and a late message triggers recalculation of the affected cycle.
