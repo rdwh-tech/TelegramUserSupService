@@ -88,6 +88,9 @@ func (s *Service) Create(ctx context.Context, p auth.Principal, name string, des
 		if err := repo.CreateSLAPolicy(ctx, company.ID, policy); err != nil {
 			return err
 		}
+		if err := repo.CreateBotConfig(ctx, company.ID, now); err != nil {
+			return err
+		}
 		return repo.CreateCompanyAudit(ctx, company.ID, user.ID, now)
 	})
 	if err != nil {

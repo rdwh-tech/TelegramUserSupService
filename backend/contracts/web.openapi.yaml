@@ -127,8 +127,9 @@ paths:
     get: { operationId: getCompanyBot, responses: { '200': { description: Bot configuration with masked token, content: { application/json: { schema: { $ref: '#/components/schemas/BotConfig' } } } }, default: { $ref: '#/components/responses/Error' } } }
     put:
       operationId: updateCompanyBot
+      description: First bot connection verifies the Telegram token and stores it encrypted. Replacing a connected bot is deferred and returns BOT_REPLACEMENT_DEFERRED.
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UpdateBotConfig' } } } }
-      responses: { '200': { description: Bot configuration, content: { application/json: { schema: { $ref: '#/components/schemas/BotConfig' } } } }, default: { $ref: '#/components/responses/Error' } }
+      responses: { '200': { description: Bot configuration, content: { application/json: { schema: { $ref: '#/components/schemas/BotConfig' } } } }, '409': { $ref: '#/components/responses/Error' }, default: { $ref: '#/components/responses/Error' } }
   /company/schedule:
     get: { operationId: getCompanySchedule, responses: { '200': { description: Seven days, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DaySchedule' }, minItems: 7, maxItems: 7 } } } }, default: { $ref: '#/components/responses/Error' } } }
     put:
