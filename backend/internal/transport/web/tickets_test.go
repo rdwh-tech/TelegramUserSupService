@@ -31,6 +31,8 @@ type ticketServiceStub struct {
 	line   string
 	result []tickets.Ticket
 	getErr error
+	reason *string
+	notes  *string
 }
 
 func (s *ticketServiceStub) ListQueue(_ context.Context, _ auth.Principal, line string) ([]tickets.Ticket, error) {
@@ -44,6 +46,14 @@ func (s *ticketServiceStub) Get(context.Context, auth.Principal, uuid.UUID) (tic
 	return tickets.Ticket{}, s.getErr
 }
 func (s *ticketServiceStub) Assign(context.Context, auth.Principal, uuid.UUID) (tickets.Ticket, error) {
+	return tickets.Ticket{}, s.getErr
+}
+func (s *ticketServiceStub) Escalate(_ context.Context, _ auth.Principal, _ uuid.UUID, reason *string) (tickets.Ticket, error) {
+	s.reason = reason
+	return tickets.Ticket{}, s.getErr
+}
+func (s *ticketServiceStub) Close(_ context.Context, _ auth.Principal, _ uuid.UUID, notes *string) (tickets.Ticket, error) {
+	s.notes = notes
 	return tickets.Ticket{}, s.getErr
 }
 
@@ -72,5 +82,31 @@ func TestTicketQueueMapsDTOAndError(t *testing.T) {
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "ACTIVE_TICKET_EXISTS") {
 		t.Fatalf("assign response: status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestTicketTransitionHandlersDecodeAndMapErrors(t *testing.T) {
+	companyID, ticketID := uuid.New(), uuid.New()
+	a := &ticketAuthStub{principal: auth.Principal{User: auth.User{CompanyID: &companyID, Role: auth.RoleOperatorL1}}}
+	s := &ticketServiceStub{getErr: tickets.ErrAccessDenied}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := app.NewRouterWithAuth(func(context.Context) error { return nil }, time.Second, log, webtransport.NewHandlerWithTickets(a, nil, nil, s, log))
+	request := httptest.NewRequest(http.MethodPost, "/api/tickets/"+ticketID.String()+"/escalate", strings.NewReader(`{"reason":"Need L2"}`))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || s.reason == nil || *s.reason != "Need L2" {
+		t.Fatalf("escalate response=%d body=%s reason=%v", response.Code, response.Body.String(), s.reason)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/tickets/"+ticketID.String()+"/close", strings.NewReader(`{"resolutionNotes":"Done"}`))
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || s.notes == nil || *s.notes != "Done" {
+		t.Fatalf("close response=%d body=%s notes=%v", response.Code, response.Body.String(), s.notes)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/tickets/"+ticketID.String()+"/close", strings.NewReader(`{"unknown":true}`))
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusUnprocessableEntity || !strings.Contains(response.Body.String(), "VALIDATION_ERROR") {
+		t.Fatalf("invalid body response=%d body=%s", response.Code, response.Body.String())
 	}
 }

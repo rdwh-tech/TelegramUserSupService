@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,18 +14,26 @@ import (
 )
 
 type fakeRepo struct {
-	company  uuid.UUID
-	line     string
-	called   int
-	ticket   Ticket
-	active   bool
-	events   []IntegrationEvent
-	history  []StatusChange
-	assigned bool
+	company   uuid.UUID
+	line      string
+	called    int
+	ticket    Ticket
+	active    bool
+	events    []IntegrationEvent
+	history   []StatusChange
+	assigned  bool
+	role      string
+	closed    bool
+	escalated bool
+	rated     bool
 }
 
 func (r *fakeRepo) LockOperator(_ context.Context, companyID, operatorID uuid.UUID) (Operator, error) {
-	return Operator{ID: operatorID, CompanyID: &companyID, Role: "operator_l1"}, nil
+	role := r.role
+	if role == "" {
+		role = "operator_l1"
+	}
+	return Operator{ID: operatorID, CompanyID: &companyID, Role: role}, nil
 }
 func (r *fakeRepo) HasActive(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
 	return r.active, nil
@@ -44,6 +53,15 @@ func (r *fakeRepo) Emit(_ context.Context, event IntegrationEvent) error {
 	r.events = append(r.events, event)
 	return nil
 }
+func (r *fakeRepo) SaveEscalation(context.Context, Ticket, uuid.UUID, *string, time.Time) error {
+	r.escalated = true
+	return nil
+}
+func (r *fakeRepo) SaveClosure(context.Context, Ticket, uuid.UUID, time.Time) error {
+	r.closed = true
+	return nil
+}
+func (r *fakeRepo) HasRating(context.Context, uuid.UUID) (bool, error) { return r.rated, nil }
 
 func (r *fakeRepo) WithinCompany(_ context.Context, id uuid.UUID, fn func(Repository) error) error {
 	r.company = id
@@ -117,5 +135,64 @@ func TestAssignWritesHistoryAndRecipientSpecificEvents(t *testing.T) {
 	repo.assigned = false
 	if _, err := service.Assign(ctx, p, uuid.New()); !errors.Is(err, ErrActiveExists) || repo.assigned {
 		t.Fatalf("busy operator: error=%v assigned=%t", err, repo.assigned)
+	}
+}
+
+func TestEscalateUpdatesLevelAndEvents(t *testing.T) {
+	companyID, ticketID, operatorID := uuid.New(), uuid.New(), uuid.New()
+	repo := &fakeRepo{ticket: Ticket{ID: ticketID, CompanyID: companyID, TicketNumber: 42, Status: "waiting_client", EscalationLevel: "l1", AssignedOperatorID: &operatorID, Client: Client{TelegramChatID: 123}}}
+	service, _ := NewService(repo, nil)
+	p := auth.Principal{User: auth.User{ID: operatorID, CompanyID: &companyID, Role: auth.RoleOperatorL1}}
+	reason := "  Need L2  "
+	result, err := service.Escalate(context.Background(), p, ticketID, &reason)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !repo.escalated || result.Status != "in_progress" || result.EscalationLevel != "l2" || result.AssignedOperatorID != nil || len(repo.history) != 1 || repo.history[0].Trigger != "operator_escalate" || len(repo.events) != 3 {
+		t.Fatalf("result=%+v history=%+v events=%+v", result, repo.history, repo.events)
+	}
+	if result.EscalationReason == nil || *result.EscalationReason != "Need L2" || repo.events[1].RoutingKey != "analytics.ticket.escalated" || repo.events[2].RoutingKey != "bot."+companyID.String()+".ticket.escalated" {
+		t.Fatalf("reason=%v events=%+v", result.EscalationReason, repo.events)
+	}
+	repo.escalated = false
+	repo.ticket.AssignedOperatorID = nil
+	if _, err := service.Escalate(context.Background(), p, ticketID, nil); !errors.Is(err, ErrAccessDenied) || repo.escalated {
+		t.Fatalf("unowned ticket escalation: %v", err)
+	}
+	tooLong := strings.Repeat("a", 1001)
+	if _, err := service.Escalate(context.Background(), p, ticketID, &tooLong); !errors.Is(err, ErrValidation) {
+		t.Fatalf("long reason: %v", err)
+	}
+}
+
+func TestCloseRecordsNotesAndRatingDecision(t *testing.T) {
+	companyID, ticketID, operatorID := uuid.New(), uuid.New(), uuid.New()
+	repo := &fakeRepo{role: "operator_l2", rated: true, ticket: Ticket{ID: ticketID, CompanyID: companyID, TicketNumber: 42, Status: "in_progress", EscalationLevel: "l2", AssignedOperatorID: &operatorID, Client: Client{TelegramChatID: 123}}}
+	service, _ := NewService(repo, nil)
+	p := auth.Principal{User: auth.User{ID: operatorID, CompanyID: &companyID, Role: auth.RoleOperatorL2}}
+	notes := "  Resolved  "
+	result, err := service.Close(context.Background(), p, ticketID, &notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !repo.closed || result.Status != "closed" || result.AssignedOperatorID != nil || len(repo.history) != 1 || repo.history[0].Comment == nil || *repo.history[0].Comment != "Resolved" || len(repo.events) != 2 {
+		t.Fatalf("result=%+v history=%+v events=%+v", result, repo.history, repo.events)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(repo.events[1].Payload, &payload); err != nil || payload["request_rating"] != false {
+		t.Fatalf("rated closure payload=%s err=%v", repo.events[1].Payload, err)
+	}
+	repo.rated = false
+	repo.events = nil
+	if _, err := service.Close(context.Background(), p, ticketID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(repo.events[1].Payload, &payload); err != nil || payload["request_rating"] != true {
+		t.Fatalf("unrated closure payload=%s err=%v", repo.events[1].Payload, err)
+	}
+	repo.closed = false
+	repo.ticket.Status = "closed"
+	if _, err := service.Close(context.Background(), p, ticketID, nil); !errors.Is(err, ErrAccessDenied) || repo.closed {
+		t.Fatalf("closed ticket: %v", err)
 	}
 }
