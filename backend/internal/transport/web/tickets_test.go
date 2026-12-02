@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,6 +43,9 @@ func (*ticketServiceStub) MyActive(context.Context, auth.Principal) (*tickets.Ti
 func (s *ticketServiceStub) Get(context.Context, auth.Principal, uuid.UUID) (tickets.Ticket, error) {
 	return tickets.Ticket{}, s.getErr
 }
+func (s *ticketServiceStub) Assign(context.Context, auth.Principal, uuid.UUID) (tickets.Ticket, error) {
+	return tickets.Ticket{}, s.getErr
+}
 
 func TestTicketQueueMapsDTOAndError(t *testing.T) {
 	companyID, ticketID, clientID := uuid.New(), uuid.New(), uuid.New()
@@ -61,5 +65,12 @@ func TestTicketQueueMapsDTOAndError(t *testing.T) {
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("ticket response: status=%d body=%s", response.Code, response.Body.String())
+	}
+	s.getErr = tickets.ErrActiveExists
+	request = httptest.NewRequest(http.MethodPost, "/api/tickets/"+ticketID.String()+"/assign", nil)
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "ACTIVE_TICKET_EXISTS") {
+		t.Fatalf("assign response: status=%d body=%s", response.Code, response.Body.String())
 	}
 }
