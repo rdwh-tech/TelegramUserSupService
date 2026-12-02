@@ -85,9 +85,9 @@ paths:
       operationId: rejectInvitation
       responses: { '204': { description: Rejected }, default: { $ref: '#/components/responses/Error' } }
   /tickets/queue/l1:
-    get: { operationId: listL1Queue, responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
+    get: { operationId: listL1Queue, description: Unassigned new L1 tickets in the user's company; admin and L1 operator only., responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/queue/l2:
-    get: { operationId: listL2Queue, responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
+    get: { operationId: listL2Queue, description: Unassigned escalated in-progress L2 tickets in the user's company; admin and L2 operator only., responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/my-active:
     get:
       operationId: getMyActiveTicket

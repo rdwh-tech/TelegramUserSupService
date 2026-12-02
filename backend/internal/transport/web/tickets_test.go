@@ -1,0 +1,65 @@
+package web_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/app"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/tickets"
+	webtransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/web"
+)
+
+type ticketAuthStub struct {
+	authStub
+	principal auth.Principal
+}
+
+func (s *ticketAuthStub) Authenticate(context.Context, string, bool) (auth.Principal, error) {
+	return s.principal, nil
+}
+
+type ticketServiceStub struct {
+	line   string
+	result []tickets.Ticket
+	getErr error
+}
+
+func (s *ticketServiceStub) ListQueue(_ context.Context, _ auth.Principal, line string) ([]tickets.Ticket, error) {
+	s.line = line
+	return s.result, nil
+}
+func (*ticketServiceStub) MyActive(context.Context, auth.Principal) (*tickets.Ticket, error) {
+	return nil, nil
+}
+func (s *ticketServiceStub) Get(context.Context, auth.Principal, uuid.UUID) (tickets.Ticket, error) {
+	return tickets.Ticket{}, s.getErr
+}
+
+func TestTicketQueueMapsDTOAndError(t *testing.T) {
+	companyID, ticketID, clientID := uuid.New(), uuid.New(), uuid.New()
+	a := &ticketAuthStub{principal: auth.Principal{User: auth.User{CompanyID: &companyID, Role: auth.RoleOperatorL1}}}
+	s := &ticketServiceStub{result: []tickets.Ticket{{ID: ticketID, CompanyID: companyID, ClientID: clientID, Client: tickets.Client{ID: clientID, CompanyID: companyID, CreatedAt: time.Now()}, Status: "new", EscalationLevel: "l1"}}, getErr: tickets.ErrNotFound}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := app.NewRouterWithAuth(func(context.Context) error { return nil }, time.Second, log, webtransport.NewHandlerWithTickets(a, nil, nil, s, log))
+	request := httptest.NewRequest(http.MethodGet, "/api/tickets/queue/l1", nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	var body []map[string]any
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil || len(body) != 1 || body[0]["id"] != ticketID.String() || s.line != "l1" {
+		t.Fatalf("queue response: status=%d body=%s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/api/tickets/"+ticketID.String(), nil)
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("ticket response: status=%d body=%s", response.Code, response.Body.String())
+	}
+}

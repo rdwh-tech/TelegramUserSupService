@@ -44,14 +44,19 @@ type Handler struct {
 	auth      AuthService
 	companies CompanyService
 	staff     StaffService
+	tickets   TicketService
 	logger    *slog.Logger
 }
 
 func NewHandler(a AuthService, c CompanyService, s StaffService, logger *slog.Logger) *Handler {
+	return NewHandlerWithTickets(a, c, s, nil, logger)
+}
+
+func NewHandlerWithTickets(a AuthService, c CompanyService, s StaffService, t TicketService, logger *slog.Logger) *Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{a, c, s, logger.With("layer", "handler", "component", "auth")}
+	return &Handler{a, c, s, t, logger.With("layer", "handler", "component", "auth")}
 }
 
 type userResponse struct {
@@ -91,6 +96,9 @@ func (h *Handler) Routes(r chi.Router) {
 		p.Get("/api/operator/invitations/pending", h.pending)
 		p.Post("/api/operator/invitations/{invitationId}/accept", h.accept)
 		p.Post("/api/operator/invitations/{invitationId}/reject", h.reject)
+		if h.tickets != nil {
+			h.ticketRoutes(p)
+		}
 	})
 	r.Get("/internal/auth/v1/session", h.internalSession)
 }
