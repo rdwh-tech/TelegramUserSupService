@@ -43,6 +43,7 @@ type Ticket struct {
 	ClosedAt            *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+	CurrentCycleNumber  int
 }
 
 type Operator struct {
@@ -57,6 +58,7 @@ type StatusChange struct {
 	OldStatus, NewStatus, Trigger string
 	UserID                        uuid.UUID
 	CreatedAt                     time.Time
+	Comment                       *string
 }
 
 type IntegrationEvent struct {

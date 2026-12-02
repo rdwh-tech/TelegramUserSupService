@@ -98,7 +98,7 @@ func (r *PostgresRepository) SaveAssignment(ctx context.Context, companyID, tick
 
 func (r *PostgresRepository) AddStatusChange(ctx context.Context, change StatusChange) error {
 	row := models.TicketStatusHistory{ID: uuid.New(), TicketID: change.TicketID, NewStatus: models.TicketStatus(change.NewStatus),
-		ChangedByUserID: &change.UserID, TriggerType: models.StatusTriggerType(change.Trigger), CreatedAt: change.CreatedAt}
+		ChangedByUserID: &change.UserID, TriggerType: models.StatusTriggerType(change.Trigger), CreatedAt: change.CreatedAt, Comment: change.Comment}
 	old := models.TicketStatus(change.OldStatus)
 	row.OldStatus = &old
 	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
@@ -114,6 +114,56 @@ func (r *PostgresRepository) Emit(ctx context.Context, event IntegrationEvent) e
 		return fmt.Errorf("tickets repository: enqueue event: %w", err)
 	}
 	return nil
+}
+
+func (r *PostgresRepository) SaveEscalation(ctx context.Context, ticket Ticket, operatorID uuid.UUID, reason *string, at time.Time) error {
+	result := r.db.WithContext(ctx).Model(&models.Ticket{}).Where("id = ? AND company_id = ?", ticket.ID, ticket.CompanyID).
+		Updates(map[string]any{"assigned_operator_id": nil, "status": models.TicketStatusInProgress, "escalation_level": models.EscalationLevelL2,
+			"escalation_reason": reason, "escalated_by_user_id": operatorID, "escalated_at": at, "updated_at": at})
+	if result.Error != nil {
+		return r.failure(ctx, "escalate ticket", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	cycle := r.db.WithContext(ctx).Model(&models.TicketCycle{}).Where("ticket_id = ? AND cycle_number = ?", ticket.ID, ticket.CurrentCycleNumber).
+		Updates(map[string]any{"escalation_level": models.EscalationLevelL2, "escalated_at": at})
+	if cycle.Error != nil {
+		return r.failure(ctx, "escalate ticket cycle", cycle.Error)
+	}
+	if cycle.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *PostgresRepository) SaveClosure(ctx context.Context, ticket Ticket, operatorID uuid.UUID, at time.Time) error {
+	result := r.db.WithContext(ctx).Model(&models.Ticket{}).Where("id = ? AND company_id = ?", ticket.ID, ticket.CompanyID).
+		Updates(map[string]any{"status": models.TicketStatusClosed, "assigned_operator_id": nil, "last_operator_id": operatorID,
+			"closed_by_user_id": operatorID, "closed_at": at, "updated_at": at})
+	if result.Error != nil {
+		return r.failure(ctx, "close ticket", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	cycle := r.db.WithContext(ctx).Model(&models.TicketCycle{}).Where("ticket_id = ? AND cycle_number = ?", ticket.ID, ticket.CurrentCycleNumber).
+		Updates(map[string]any{"closed_by_user_id": operatorID, "last_operator_id": operatorID, "closed_at": at})
+	if cycle.Error != nil {
+		return r.failure(ctx, "close ticket cycle", cycle.Error)
+	}
+	if cycle.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *PostgresRepository) HasRating(ctx context.Context, ticketID uuid.UUID) (bool, error) {
+	var count int64
+	if err := r.db.WithContext(ctx).Model(&models.TicketRating{}).Where("ticket_id = ?", ticketID).Count(&count).Error; err != nil {
+		return false, r.failure(ctx, "check ticket rating", err)
+	}
+	return count > 0, nil
 }
 
 func (r *PostgresRepository) ListQueue(ctx context.Context, companyID uuid.UUID, line string) ([]Ticket, error) {
@@ -190,7 +240,7 @@ func (r *PostgresRepository) withClients(ctx context.Context, rows []models.Tick
 			AssignedOperatorID: row.AssignedOperatorID, SLAPolicyID: row.SLAPolicyID,
 			Status: string(row.Status), EscalationLevel: string(row.EscalationLevel), FirstMessagePreview: row.FirstMessagePreview,
 			EscalationReason: row.EscalationReason, EscalatedByUserID: row.EscalatedByUserID, EscalatedAt: row.EscalatedAt,
-			FirstResponseAt: row.FirstResponseAt, ClosedAt: row.ClosedAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			FirstResponseAt: row.FirstResponseAt, ClosedAt: row.ClosedAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, CurrentCycleNumber: row.CurrentCycleNumber,
 		})
 	}
 	return result, nil

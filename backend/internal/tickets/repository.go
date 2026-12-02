@@ -18,4 +18,7 @@ type Repository interface {
 	SaveAssignment(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, time.Time) error
 	AddStatusChange(context.Context, StatusChange) error
 	Emit(context.Context, IntegrationEvent) error
+	SaveEscalation(context.Context, Ticket, uuid.UUID, *string, time.Time) error
+	SaveClosure(context.Context, Ticket, uuid.UUID, time.Time) error
+	HasRating(context.Context, uuid.UUID) (bool, error)
 }

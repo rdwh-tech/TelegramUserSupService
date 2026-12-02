@@ -17,6 +17,8 @@ type TicketService interface {
 	MyActive(context.Context, auth.Principal) (*tickets.Ticket, error)
 	Get(context.Context, auth.Principal, uuid.UUID) (tickets.Ticket, error)
 	Assign(context.Context, auth.Principal, uuid.UUID) (tickets.Ticket, error)
+	Escalate(context.Context, auth.Principal, uuid.UUID, *string) (tickets.Ticket, error)
+	Close(context.Context, auth.Principal, uuid.UUID, *string) (tickets.Ticket, error)
 }
 
 func (h *Handler) ticketRoutes(r chi.Router) {
@@ -25,6 +27,8 @@ func (h *Handler) ticketRoutes(r chi.Router) {
 	r.Get("/api/tickets/my-active", h.myActive)
 	r.Get("/api/tickets/{ticketId}", h.getTicket)
 	r.Post("/api/tickets/{ticketId}/assign", h.assignTicket)
+	r.Post("/api/tickets/{ticketId}/escalate", h.escalateTicket)
+	r.Post("/api/tickets/{ticketId}/close", h.closeTicket)
 }
 
 func (h *Handler) queue(line string) http.HandlerFunc {
@@ -83,13 +87,59 @@ func (h *Handler) assignTicket(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, ticketDTO(item))
 }
 
+func (h *Handler) escalateTicket(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "ticketId"))
+	if err != nil {
+		writeTicketError(w, r, tickets.ErrValidation)
+		return
+	}
+	var in struct {
+		Reason *string `json:"reason"`
+	}
+	if r.ContentLength != 0 {
+		if err := decode(r, &in); err != nil {
+			writeTicketError(w, r, err)
+			return
+		}
+	}
+	item, err := h.tickets.Escalate(r.Context(), principal(r), id, in.Reason)
+	if err != nil {
+		writeTicketError(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, ticketDTO(item))
+}
+
+func (h *Handler) closeTicket(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "ticketId"))
+	if err != nil {
+		writeTicketError(w, r, tickets.ErrValidation)
+		return
+	}
+	var in struct {
+		ResolutionNotes *string `json:"resolutionNotes"`
+	}
+	if r.ContentLength != 0 {
+		if err := decode(r, &in); err != nil {
+			writeTicketError(w, r, err)
+			return
+		}
+	}
+	item, err := h.tickets.Close(r.Context(), principal(r), id, in.ResolutionNotes)
+	if err != nil {
+		writeTicketError(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, ticketDTO(item))
+}
+
 func writeTicketError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, tickets.ErrAccessDenied):
 		httpjson.Error(w, http.StatusForbidden, "ACCESS_DENIED", "Access denied", requestID(r), nil)
 	case errors.Is(err, tickets.ErrNotFound):
 		httpjson.Error(w, http.StatusNotFound, "NOT_FOUND", "Ticket not found", requestID(r), nil)
-	case errors.Is(err, tickets.ErrValidation):
+	case errors.Is(err, tickets.ErrValidation), errors.Is(err, auth.ErrValidation):
 		httpjson.Error(w, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Request validation failed", requestID(r), nil)
 	case errors.Is(err, tickets.ErrAlreadyTaken):
 		httpjson.Error(w, http.StatusConflict, "TICKET_ALREADY_TAKEN", "Ticket is already taken", requestID(r), nil)
