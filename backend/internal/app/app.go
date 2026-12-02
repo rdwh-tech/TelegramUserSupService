@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/companies"
@@ -103,8 +104,16 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		if initErr != nil {
 			return errors.New("initialize tickets service")
 		}
-		authHandler = webtransport.NewHandlerWithTickets(authService, companyService, staffService, ticketService, logger)
-		botHandler = bottransport.NewHandler(ticketService, logger)
+		verifier, initErr := companies.NewTelegramVerifier(&http.Client{Timeout: 5 * time.Second}, "https://api.telegram.org", logger)
+		if initErr != nil {
+			return errors.New("initialize Telegram verifier")
+		}
+		settingsService, initErr := companies.NewSettingsService(companyRepo, verifier, cfg.Auth.Secret, logger)
+		if initErr != nil {
+			return errors.New("initialize company settings service")
+		}
+		authHandler = webtransport.NewHandlerWithSettings(authService, companyService, staffService, ticketService, settingsService, logger)
+		botHandler = bottransport.NewHandlerWithSettings(ticketService, settingsService, logger)
 	}
 
 	listener, err := net.Listen("tcp", cfg.Server.HTTPAddr)
