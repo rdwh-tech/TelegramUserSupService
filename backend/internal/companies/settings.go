@@ -88,6 +88,14 @@ type SettingsRepository interface {
 	DeleteFAQ(context.Context, uuid.UUID, uuid.UUID) error
 	EmitSettingsEvent(context.Context, uuid.UUID, string, []byte, time.Time) error
 	AuditSettings(context.Context, uuid.UUID, uuid.UUID, string, uuid.UUID, time.Time) error
+	LockCompany(context.Context, uuid.UUID) (Company, error)
+	SaveCompany(context.Context, Company) error
+	Schedule(context.Context, uuid.UUID) ([]Schedule, error)
+	SaveSchedule(context.Context, uuid.UUID, []Schedule) error
+	SnapshotSchedule(context.Context, uuid.UUID, bool) error
+	ActiveSLA(context.Context, uuid.UUID) (SLA, error)
+	SaveSLA(context.Context, SLA, uuid.UUID) error
+	AuditCompanyChange(context.Context, uuid.UUID, uuid.UUID, string, time.Time) error
 }
 
 type BotTokenVerifier interface {

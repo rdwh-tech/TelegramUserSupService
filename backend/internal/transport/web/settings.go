@@ -12,6 +12,12 @@ import (
 )
 
 type SettingsService interface {
+	GetCompany(context.Context, auth.Principal) (companies.Company, error)
+	UpdateCompany(context.Context, auth.Principal, companies.CompanyPatch) (companies.Company, error)
+	GetSchedule(context.Context, auth.Principal) ([]companies.Schedule, error)
+	UpdateSchedule(context.Context, auth.Principal, []companies.SchedulePatch) ([]companies.Schedule, error)
+	GetSLA(context.Context, auth.Principal) (companies.SLA, error)
+	UpdateSLA(context.Context, auth.Principal, companies.SLAPatch) (companies.SLA, error)
 	GetBotSettings(context.Context, auth.Principal) (companies.BotSettings, error)
 	UpdateBotSettings(context.Context, auth.Principal, companies.BotSettingsPatch) (companies.BotSettings, error)
 	ListFAQs(context.Context, auth.Principal) ([]companies.FAQ, error)
@@ -21,6 +27,12 @@ type SettingsService interface {
 }
 
 func (h *Handler) settingsRoutes(r chi.Router) {
+	r.Get("/api/company", h.getCompany)
+	r.Put("/api/company", h.updateCompany)
+	r.Get("/api/company/schedule", h.getSchedule)
+	r.Put("/api/company/schedule", h.updateSchedule)
+	r.Get("/api/company/sla", h.getSLA)
+	r.Put("/api/company/sla", h.updateSLA)
 	r.Get("/api/company/bot", h.getBotSettings)
 	r.Put("/api/company/bot", h.updateBotSettings)
 	r.Get("/api/company/faqs", h.listFAQs)

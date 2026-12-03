@@ -28,7 +28,7 @@ func (r *PostgresRepository) Company(ctx context.Context, id uuid.UUID) (Company
 	if err != nil {
 		return Company{}, r.fail(ctx, "get company", err)
 	}
-	return Company{ID: row.ID, Name: row.Name, IsActive: row.IsActive, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}, nil
+	return Company{ID: row.ID, Name: row.Name, Description: row.Description, IsActive: row.IsActive, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}, nil
 }
 
 func (r *PostgresRepository) BotSettings(ctx context.Context, companyID uuid.UUID, lock bool) (BotSettings, error) {
