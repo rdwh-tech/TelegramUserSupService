@@ -7,9 +7,12 @@ import httpx
 import pytest
 from aio_pika import Message
 from aio_pika.abc import AbstractRobustChannel, AbstractRobustQueue
+from aio_pika.abc import UnderlayConnection
+from aio_pika.connection import make_url
 from aio_pika.exceptions import AMQPConnectionError
+from aio_pika.robust_connection import RobustConnection
 
-from broker import declare_analytics_topology, rabbitmq_connection
+from broker import configure_reconnect_backoff, declare_analytics_topology, rabbitmq_connection
 
 
 @pytest.fixture
@@ -61,6 +64,34 @@ def test_rabbitmq_rejects_incorrect_credentials(broker_url: str) -> None:
         with pytest.raises(AMQPConnectionError):
             async with rabbitmq_connection(urlunsplit(invalid)):
                 pytest.fail("invalid credentials opened a connection")
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("", [5, 10, 20, 30, 30]),
+        ("?reconnect_interval=1", [1, 2, 4, 8, 16]),
+        ("?reconnect_interval=0", [1, 2, 4, 8, 16]),
+        ("?reconnect_interval=60", [30, 30, 30, 30, 30]),
+    ],
+)
+def test_reconnect_backoff_grows_has_a_limit_and_resets(
+    query: str, expected: list[int]
+) -> None:
+    async def check() -> None:
+        async with RobustConnection(make_url(f"amqp://rabbitmq/{query}")) as connection:
+            configure_reconnect_backoff(connection)
+            delays = [connection.reconnect_interval]
+            for _ in range(4):
+                await connection.close_callbacks(AMQPConnectionError("test failure"))
+                delays.append(connection.reconnect_interval)
+
+            assert delays == expected
+
+            await connection.reconnect_callbacks()
+            assert connection.reconnect_interval == expected[0]
 
     asyncio.run(check())
 
@@ -133,7 +164,7 @@ async def round_trip(
 
 
 def test_rabbitmq_recovers_after_server_closes_connection(
-    broker_url: str, management_url: str
+    broker_url: str, management_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     parts = urlsplit(broker_url)
     name = f"sla-reconnect-test-{uuid4()}"
@@ -148,6 +179,16 @@ def test_rabbitmq_recovers_after_server_closes_connection(
             await round_trip(channel, queue, b"before disconnect")
             recovered = asyncio.Event()
             connection.reconnect_callbacks.add(lambda _: recovered.set())
+            attempt_times: list[float] = []
+            connect = UnderlayConnection.make_connection
+
+            async def fail_first_two_attempts(*args, **kwargs):
+                attempt_times.append(asyncio.get_running_loop().time())
+                if len(attempt_times) <= 2:
+                    raise AMQPConnectionError("temporary test outage")
+                return await connect(*args, **kwargs)
+
+            monkeypatch.setattr(UnderlayConnection, "make_connection", fail_first_two_attempts)
 
             async with httpx.AsyncClient(
                 base_url=management_url, auth=(parts.username, parts.password), timeout=5
@@ -167,6 +208,10 @@ def test_rabbitmq_recovers_after_server_closes_connection(
                 response.raise_for_status()
 
             await asyncio.wait_for(recovered.wait(), timeout=12)
+            assert len(attempt_times) == 3
+            assert attempt_times[1] - attempt_times[0] >= 1.9
+            assert attempt_times[2] - attempt_times[1] >= 3.9
+            assert connection.reconnect_interval == 1
             await round_trip(channel, queue, b"after reconnect")
 
     asyncio.run(check())

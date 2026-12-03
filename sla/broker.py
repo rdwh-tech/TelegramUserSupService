@@ -16,6 +16,10 @@ ANALYTICS_RETRY_QUEUE = "analytics.events.retry"
 ANALYTICS_DLQ = "analytics.events.dlq"
 
 
+def configure_reconnect_backoff(connection: RobustConnection) -> None:
+    raise NotImplementedError
+
+
 @asynccontextmanager
 async def rabbitmq_connection(amqp_url: str) -> AsyncIterator[AbstractRobustConnection]:
     try:
