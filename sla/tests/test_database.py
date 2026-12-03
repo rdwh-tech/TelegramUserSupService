@@ -25,11 +25,13 @@ from ticket_state import (
     StatusChangeResult,
     TicketAssignment,
     TicketCreation,
+    TicketEscalation,
     TicketStatus,
     TicketStatusChange,
     apply_status_change,
     apply_ticket_assignment,
     apply_ticket_creation,
+    apply_ticket_escalation,
 )
 
 
@@ -433,6 +435,107 @@ def test_ticket_assignment_from_a_previous_cycle_is_ignored(
                 assert await connection.scalar(text("""
                     SELECT assigned_operator_id FROM analytics.ticket_state WHERE ticket_id = :ticket_id
                 """), {"ticket_id": creation.ticket_id}) is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize(("minutes_to_escalation", "minutes_to_check"), [(20, 55), (70, 70)])
+def test_ticket_escalation_uses_second_line_limits_with_different_timer_starts(
+    migrated_database_dsn: str, ticket_creation: TicketCreation,
+    minutes_to_escalation: int, minutes_to_check: int,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        creation = ticket_creation
+        start = creation.created_at
+        escalated_at = start + timedelta(minutes=minutes_to_escalation)
+        escalation = TicketEscalation(creation.company_id, creation.ticket_id, escalated_at)
+        try:
+            async with company_transaction(engine, creation.company_id) as connection:
+                await apply_ticket_creation(connection, creation)
+                await apply_ticket_assignment(connection, TicketAssignment(
+                    creation.company_id, creation.ticket_id, uuid4(), EscalationLevel.L1, start
+                ))
+                await connection.execute(text("""
+                    UPDATE analytics.ticket_state
+                    SET first_response_at = :responded
+                    WHERE ticket_id = :ticket_id
+                """), {"ticket_id": creation.ticket_id, "responded": start + timedelta(minutes=5)})
+                assert await apply_ticket_escalation(connection, escalation)
+                result = await connection.execute(text("""
+                    SELECT escalation_level, assigned_operator_id, escalated_at, first_response_at,
+                           cycle_started_at, last_status_event_at, frt_deadline, ttr_deadline, next_check_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": creation.ticket_id})
+                assert result.one() == (
+                    "l2", None, escalated_at, None, start, creation.occurred_at,
+                    escalated_at + timedelta(minutes=50), start + timedelta(minutes=90),
+                    start + timedelta(minutes=minutes_to_check),
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_ticket_escalation_preserves_a_second_line_operator_already_assigned(
+    migrated_database_dsn: str, ticket_creation: TicketCreation,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        creation = ticket_creation
+        operator = uuid4()
+        escalated_at = creation.created_at + timedelta(minutes=20)
+        escalation = TicketEscalation(creation.company_id, creation.ticket_id, escalated_at)
+        try:
+            async with company_transaction(engine, creation.company_id) as connection:
+                await apply_ticket_creation(connection, creation)
+                assert await apply_ticket_assignment(connection, TicketAssignment(
+                    creation.company_id, creation.ticket_id, operator, EscalationLevel.L2,
+                    escalated_at + timedelta(minutes=5),
+                ))
+                assert await apply_ticket_escalation(connection, escalation)
+                assert not await apply_ticket_escalation(connection, escalation)
+                assert not await apply_ticket_assignment(connection, TicketAssignment(
+                    creation.company_id, creation.ticket_id, uuid4(), EscalationLevel.L1,
+                    escalated_at - timedelta(seconds=1),
+                ))
+                result = await connection.execute(text("""
+                    SELECT escalation_level, assigned_operator_id, escalated_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": creation.ticket_id})
+                assert result.one() == ("l2", operator, escalated_at)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_assignment_and_escalation_cannot_change_another_company(
+    migrated_database_dsn: str, ticket_creation: TicketCreation,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        creation = ticket_creation
+        other_company = uuid4()
+        try:
+            async with company_transaction(engine, creation.company_id) as connection:
+                await apply_ticket_creation(connection, creation)
+            async with company_transaction(engine, other_company) as connection:
+                assert not await apply_ticket_assignment(connection, TicketAssignment(
+                    other_company, creation.ticket_id, uuid4(), EscalationLevel.L2, creation.created_at
+                ))
+                assert not await apply_ticket_escalation(connection, TicketEscalation(
+                    other_company, creation.ticket_id, creation.created_at
+                ))
+            async with company_transaction(engine, creation.company_id) as connection:
+                result = await connection.execute(text("""
+                    SELECT escalation_level, assigned_operator_id, escalated_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": creation.ticket_id})
+                assert result.one() == ("l1", None, None)
         finally:
             await engine.dispose()
 
