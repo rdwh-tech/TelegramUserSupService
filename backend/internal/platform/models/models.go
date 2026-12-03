@@ -178,6 +178,7 @@ type CompanySLAPolicy struct {
 	TTRLimitMinutesL2 *int      `gorm:"default:60"`
 	ARTLimitMinutesL2 *int      `gorm:"default:5"`
 	IsActive          bool      `gorm:"not null;default:true"`
+	CreatedAt         time.Time `gorm:"not null;default:now()"`
 }
 
 func (CompanySLAPolicy) TableName() string { return "company_sla_policies" }

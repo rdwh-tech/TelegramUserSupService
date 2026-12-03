@@ -25,6 +25,9 @@ var botServiceTokensSQL string
 //go:embed 0006_bot_config_faq.sql
 var botConfigFAQSQL string
 
+//go:embed 0007_company_settings.sql
+var companySettingsSQL string
+
 const (
 	baselineVersion = 1
 )
@@ -63,6 +66,7 @@ func Apply(db *gorm.DB) error {
 			{4, "tickets_client_created_at", clientCreatedAtSQL},
 			{5, "tickets_bot_service_tokens", botServiceTokensSQL},
 			{6, "bot_config_faq", botConfigFAQSQL},
+			{7, "company_settings", companySettingsSQL},
 		}
 		for _, step := range steps {
 			var applied bool
