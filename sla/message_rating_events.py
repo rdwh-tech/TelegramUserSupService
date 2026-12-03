@@ -3,10 +3,18 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, StrictBool, field_validator, model_validator
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from message_processing import MessageForSLA, MessageLine, MessageSender
-from rating_processing import TicketRating, decode_ticket_rating
+from message_processing import (
+    MessageForSLA,
+    MessageLine,
+    MessageSender,
+    close_client_waits,
+    open_client_wait,
+    record_first_response,
+)
+from rating_processing import TicketRating, decode_ticket_rating, record_ticket_rating
 
 
 @dataclass(frozen=True)
@@ -74,4 +82,26 @@ def decode_message_rating_event(
 
 
 async def apply_message_rating_event(connection: AsyncConnection, operation: MessageOrRating) -> bool:
-    raise NotImplementedError
+    """Apply decoded metadata inside the caller's company transaction."""
+    if isinstance(operation, TicketRating):
+        return await record_ticket_rating(connection, operation)
+
+    message = operation.data
+    if message.sender_type == "system":
+        return False
+
+    ticket_exists = await connection.scalar(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM analytics.ticket_state
+            WHERE company_id = :company_id AND ticket_id = :ticket_id
+        )
+    """), {"company_id": message.company_id, "ticket_id": message.ticket_id})
+    if not ticket_exists:
+        raise MessageTicketNotReady("ticket state is missing")
+
+    if message.sender_type == "client":
+        return await open_client_wait(connection, message, message_id=operation.message_id)
+
+    recorded_frt = await record_first_response(connection, message)
+    closed_waits = await close_client_waits(connection, message)
+    return recorded_frt or closed_waits > 0
