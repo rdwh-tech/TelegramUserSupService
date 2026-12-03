@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
 from main import Settings, create_app
+from ticket_events import TicketStateNotReady, apply_ticket_event, decode_ticket_event
 from ticket_state import (
     EscalationLevel,
     StatusChangeResult,
@@ -36,6 +37,7 @@ from ticket_state import (
 
 
 ALEMBIC_CONFIG = Path(__file__).resolve().parents[1] / "alembic.ini"
+CONTRACT_EXAMPLES = Path(__file__).resolve().parents[2] / "backend" / "contracts" / "testdata"
 
 
 @pytest.fixture
@@ -536,6 +538,67 @@ def test_assignment_and_escalation_cannot_change_another_company(
                     FROM analytics.ticket_state WHERE ticket_id = :ticket_id
                 """), {"ticket_id": creation.ticket_id})
                 assert result.one() == ("l1", None, None)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_repository_ticket_events_apply_the_complete_lifecycle(migrated_database_dsn: str) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, ticket_id = uuid4(), uuid4()
+        closed_at = datetime(2026, 11, 19, 10, 45, tzinfo=UTC)
+        try:
+            for name in ("created", "status_changed", "assigned", "escalated", "closed"):
+                fixture = "status_changed" if name == "closed" else name
+                event = json.loads((CONTRACT_EXAMPLES / f"analytics_ticket_{fixture}.json").read_bytes())
+                occurred = datetime.fromisoformat(event["occurred_at"])
+                payload = {**event["payload"], "ticket_id": str(ticket_id)}
+                if name == "closed":
+                    occurred = closed_at
+                    payload.update(old_status="in_progress", new_status="closed", changed_at=occurred.isoformat())
+                operation = decode_ticket_event(
+                    event["event_type"], company_id=company_id, occurred_at=occurred, payload=payload
+                )
+                assert operation is not None
+                async with company_transaction(engine, company_id) as connection:
+                    assert await apply_ticket_event(connection, operation)
+
+            async with company_transaction(engine, company_id) as connection:
+                result = await connection.execute(text("""
+                    SELECT status, escalation_level, assigned_operator_id, escalated_at,
+                           frt_deadline, ttr_deadline, closed_at, next_check_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert result.one() == (
+                    "closed", "l2", None, datetime(2026, 11, 19, 10, 40, tzinfo=UTC),
+                    datetime(2026, 11, 19, 10, 45, tzinfo=UTC),
+                    datetime(2026, 11, 19, 10, 58, 12, tzinfo=UTC), closed_at, None,
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("name", ["status_changed", "assigned", "escalated"])
+def test_ticket_event_without_creation_can_be_retried(migrated_database_dsn: str, name: str) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, ticket_id = uuid4(), uuid4()
+        event = json.loads((CONTRACT_EXAMPLES / f"analytics_ticket_{name}.json").read_bytes())
+        operation = decode_ticket_event(
+            event["event_type"],
+            company_id=company_id,
+            occurred_at=datetime.fromisoformat(event["occurred_at"]),
+            payload={**event["payload"], "ticket_id": str(ticket_id)},
+        )
+        assert operation is not None
+        try:
+            with pytest.raises(TicketStateNotReady):
+                async with company_transaction(engine, company_id) as connection:
+                    await apply_ticket_event(connection, operation)
         finally:
             await engine.dispose()
 
