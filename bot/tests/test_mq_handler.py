@@ -202,11 +202,46 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             await self.handler(self.event("company.bot_replaced", payload={"replaced_at": False}))
         self.assertFalse(self.handler.replacement_requested)
 
-    async def test_unimplemented_business_event_is_not_silently_acked(self):
-        event = self.event("broadcast.requested")
-        with self.assertRaises(NotImplementedError):
+    async def test_broadcast_event_requires_api_and_redis(self):
+        event = self.event(
+            "broadcast.requested",
+            payload={
+                "campaign_id": str(uuid4()),
+                "message_text": "Hello",
+                "total_recipients": 2,
+            },
+        )
+        with self.assertRaises(RuntimeError):
             await self.handler(event)
+        handler_without_redis = BotEventHandler(bot=self.bot, fsm=self.fsm, api=Mock())
+        with self.assertRaises(RuntimeError):
+            await handler_without_redis(event)
         self.bot.send_message.assert_not_awaited()
+
+    async def test_broadcast_event_delegates_to_delivery_module(self):
+        event = self.event(
+            "broadcast.requested",
+            payload={
+                "campaign_id": str(uuid4()),
+                "message_text": "Hello",
+                "total_recipients": 2,
+            },
+        )
+        api = Mock()
+        redis = Mock()
+        handler = BotEventHandler(bot=self.bot, fsm=self.fsm, api=api, redis=redis)
+        with patch(
+            "bot.services.mq_handler.send_broadcast", new_callable=AsyncMock
+        ) as send:
+            await handler(event)
+        send.assert_awaited_once_with(
+            bot=self.bot,
+            api=api,
+            redis=redis,
+            company_id=event.company_id,
+            payload=event.payload,
+        )
+        self.fsm.get_context.assert_not_called()
 
     async def test_send_failure_is_not_swallowed(self):
         event = self.event("ticket.closed")
