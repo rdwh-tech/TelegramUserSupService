@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NoReturn
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, ValidationError, field_validator
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from event_processing import process_event_once
@@ -33,6 +34,24 @@ class EventEnvelope(BaseModel):
     correlation_id: UUID
     payload: dict[str, object]
 
+    @field_validator("occurred_at", mode="before")
+    @classmethod
+    def require_date_time_string(cls, value: object) -> object:
+        if not isinstance(value, str) or re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}"
+            r"(?:\.[0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})",
+            value,
+        ) is None:
+            raise ValueError("occurred_at must be a date-time string with a UTC offset")
+        return value
+
+    @field_validator("company_id")
+    @classmethod
+    def require_company_id(cls, value: UUID) -> UUID:
+        if value.int == 0:
+            raise ValueError("company_id must not be empty")
+        return value
+
 
 @dataclass(frozen=True)
 class EventToApply:
@@ -46,7 +65,20 @@ def decode_event(
     *,
     handlers: Mapping[str, Callable[[AsyncConnection, EventEnvelope], Awaitable[None]]],
 ) -> EventToApply | None:
-    raise NotImplementedError
+    """Validate the shared envelope and select an SLA handler by event type."""
+    try:
+        envelope = EventEnvelope.model_validate(payload)
+    except ValidationError as error:
+        raise InvalidIncomingEvent("event envelope failed validation") from error
+
+    handler = handlers.get(envelope.event_type)
+    if handler is None:
+        return None
+
+    async def apply(connection: AsyncConnection) -> None:
+        await handler(connection, envelope)
+
+    return EventToApply(envelope.event_id, envelope.company_id, apply)
 
 
 async def consume_events(
