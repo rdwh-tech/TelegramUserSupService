@@ -39,15 +39,15 @@ func (v *TelegramVerifier) Verify(ctx context.Context, token string) (string, er
 	resp, err := v.client.Do(req)
 	if err != nil {
 		v.logger.Warn("Telegram verification failed", "request_id", requestctx.RequestID(ctx), "target", "Telegram getMe", "duration", time.Since(started))
-		return "", errors.New("Telegram verification unavailable")
+		return "", errors.New("telegram verification unavailable")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusNotFound {
 		v.logger.Info("Telegram token rejected", "request_id", requestctx.RequestID(ctx), "target", "Telegram getMe", "duration", time.Since(started))
 		return "", ErrTokenInvalid
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", errors.New("Telegram verification unavailable")
+		return "", errors.New("telegram verification unavailable")
 	}
 	var body struct {
 		OK     bool `json:"ok"`
@@ -57,7 +57,7 @@ func (v *TelegramVerifier) Verify(ctx context.Context, token string) (string, er
 		} `json:"result"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body); err != nil {
-		return "", errors.New("Telegram verification unavailable")
+		return "", errors.New("telegram verification unavailable")
 	}
 	if !body.OK || !body.Result.IsBot || body.Result.Username == "" {
 		return "", ErrTokenInvalid
