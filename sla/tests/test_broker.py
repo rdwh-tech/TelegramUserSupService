@@ -9,7 +9,7 @@ from aio_pika import Message
 from aio_pika.abc import AbstractRobustChannel, AbstractRobustQueue
 from aio_pika.exceptions import AMQPConnectionError
 
-from broker import rabbitmq_connection
+from broker import declare_analytics_topology, rabbitmq_connection
 
 
 @pytest.fixture
@@ -69,6 +69,63 @@ def test_rabbitmq_rejects_incorrect_credentials(broker_url: str) -> None:
         with pytest.raises(AMQPConnectionError):
             async with rabbitmq_connection(urlunsplit(invalid)):
                 pytest.fail("invalid credentials opened a connection")
+
+    asyncio.run(check())
+
+
+def test_analytics_topology_can_be_declared_twice_and_routes_only_analytics(
+    broker_url: str,
+) -> None:
+    async def check() -> None:
+        async with rabbitmq_connection(broker_url) as connection:
+            channel = await connection.channel()
+            await declare_analytics_topology(channel)
+            await declare_analytics_topology(channel)
+
+            events = await channel.get_exchange("support.events")
+            queue = await channel.get_queue("analytics.events")
+            await events.publish(Message(b"ignored"), routing_key="api.sla.breached", mandatory=False)
+            await events.publish(Message(b"selected"), routing_key="analytics.ticket.created")
+
+            message = await queue.get(timeout=5)
+            assert message.body == b"selected"
+            await message.ack()
+            assert await queue.get(fail=False, timeout=5) is None
+
+    asyncio.run(check())
+
+
+def test_rejected_event_returns_from_retry_queue_after_ten_seconds(broker_url: str) -> None:
+    async def check() -> None:
+        async with rabbitmq_connection(broker_url) as connection:
+            channel = await connection.channel()
+            await declare_analytics_topology(channel)
+            events = await channel.get_exchange("support.events")
+            queue = await channel.get_queue("analytics.events")
+
+            await events.publish(Message(b"retry me"), routing_key="analytics.ticket.created")
+            original = await queue.get(timeout=5)
+            async with queue.iterator() as messages:
+                rejected_at = asyncio.get_running_loop().time()
+                await original.nack(requeue=False)
+                retried = await asyncio.wait_for(anext(messages), timeout=20)
+
+            assert asyncio.get_running_loop().time() - rejected_at >= 9.5
+            assert retried.body == b"retry me"
+            assert retried.headers["x-death"][0]["queue"] == "analytics.events.retry"
+            assert retried.headers["x-death"][0]["reason"] == "expired"
+            await retried.ack()
+
+    asyncio.run(check())
+
+
+def test_analytics_dead_letter_queue_accepts_failed_events(broker_url: str) -> None:
+    async def check() -> None:
+        async with rabbitmq_connection(broker_url) as connection:
+            channel = await connection.channel()
+            await declare_analytics_topology(channel)
+            queue = await channel.get_queue("analytics.events.dlq")
+            await round_trip(channel, queue, b"failed event")
 
     asyncio.run(check())
 
