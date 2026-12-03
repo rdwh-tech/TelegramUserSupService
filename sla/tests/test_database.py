@@ -3,6 +3,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,7 +18,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
-from event_processing import process_event_once
+from event_processing import process_delivery, process_event_once
 from main import Settings, create_app
 
 
@@ -307,6 +308,115 @@ def test_process_event_once_applies_one_of_two_concurrent_deliveries(
             assert first.result() is True
             assert second.result() is False
             assert handler_calls == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_delivery_acknowledges_after_the_transaction_commits(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id, ticket_id = uuid4(), uuid4(), uuid4()
+
+        async def apply_event(connection: AsyncConnection) -> None:
+            await insert_ticket_state(connection, company_id, datetime.now(UTC), ticket_id=ticket_id)
+
+        async def check_committed_rows() -> None:
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(
+                    text("SELECT event_id FROM analytics.processed_events WHERE event_id = :event_id"),
+                    {"event_id": event_id},
+                ) == event_id
+                assert await connection.scalar(
+                    text("SELECT ticket_id FROM analytics.ticket_state WHERE ticket_id = :ticket_id"),
+                    {"ticket_id": ticket_id},
+                ) == ticket_id
+
+        acknowledge = AsyncMock(side_effect=check_committed_rows)
+
+        try:
+            assert await process_delivery(
+                engine, event_id, company_id, apply_event, acknowledge=acknowledge
+            ) is True
+            acknowledge.assert_awaited_once_with()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_delivery_acknowledges_a_duplicate_without_running_the_handler(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        apply_event = AsyncMock()
+        first_acknowledge = AsyncMock()
+        duplicate_acknowledge = AsyncMock()
+
+        try:
+            assert await process_delivery(
+                engine, event_id, company_id, apply_event, acknowledge=first_acknowledge
+            ) is True
+            assert await process_delivery(
+                engine, event_id, company_id, apply_event, acknowledge=duplicate_acknowledge
+            ) is False
+            apply_event.assert_awaited_once()
+            first_acknowledge.assert_awaited_once_with()
+            duplicate_acknowledge.assert_awaited_once_with()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_delivery_does_not_acknowledge_a_failed_handler(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        failing_handler = AsyncMock(side_effect=ValueError("handler failed"))
+        acknowledge = AsyncMock()
+
+        try:
+            with pytest.raises(ValueError, match="handler failed"):
+                await process_delivery(
+                    engine, event_id, company_id, failing_handler, acknowledge=acknowledge
+                )
+            failing_handler.assert_awaited_once()
+            acknowledge.assert_not_called()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_delivery_does_not_reapply_after_acknowledgement_fails(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        apply_event = AsyncMock()
+        failing_acknowledge = AsyncMock(side_effect=ConnectionError("ack failed"))
+        retry_acknowledge = AsyncMock()
+
+        try:
+            with pytest.raises(ConnectionError, match="ack failed"):
+                await process_delivery(
+                    engine, event_id, company_id, apply_event, acknowledge=failing_acknowledge
+                )
+            assert await process_delivery(
+                engine, event_id, company_id, apply_event, acknowledge=retry_acknowledge
+            ) is False
+            apply_event.assert_awaited_once()
+            failing_acknowledge.assert_awaited_once_with()
+            retry_acknowledge.assert_awaited_once_with()
         finally:
             await engine.dispose()
 

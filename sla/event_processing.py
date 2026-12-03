@@ -29,3 +29,14 @@ async def process_event_once(
 
         await apply_event(connection)
     return True
+
+
+async def process_delivery(
+    engine: AsyncEngine,
+    event_id: UUID,
+    company_id: UUID,
+    apply_event: Callable[[AsyncConnection], Awaitable[None]],
+    *,
+    acknowledge: Callable[[], Awaitable[None]],
+) -> bool:
+    raise NotImplementedError
