@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = Field(default=8090, ge=1, le=65535)
     db_dsn: SecretStr | None = None
+    amqp_url: SecretStr | None = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

@@ -13,14 +13,6 @@ from broker import declare_analytics_topology, rabbitmq_connection
 
 
 @pytest.fixture
-def broker_url() -> str:
-    url = os.environ.get("SLA_TEST_AMQP_URL")
-    if not url:
-        pytest.skip("SLA_TEST_AMQP_URL must point to a dedicated RabbitMQ test broker")
-    return url
-
-
-@pytest.fixture
 def management_url() -> str:
     url = os.environ.get("SLA_TEST_RABBITMQ_MANAGEMENT_URL")
     if not url:
