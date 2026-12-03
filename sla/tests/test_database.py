@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
 from main import Settings, create_app
+from ticket_state import StatusChangeResult, TicketStatus, TicketStatusChange, apply_status_change
 
 
 ALEMBIC_CONFIG = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -213,6 +215,158 @@ async def insert_ticket_state(
         },
     )
     return ticket_id
+
+
+@pytest.mark.parametrize("new_status", [TicketStatus.CLOSED, TicketStatus.WAITING_CLIENT])
+def test_status_transition_updates_closure_and_keeps_current_cycle(
+    migrated_database_dsn: str, new_status: TicketStatus,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        started = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        changed = started + timedelta(minutes=5)
+        occurred = changed + timedelta(seconds=3)
+        next_check = started + timedelta(minutes=15)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, started, next_check)
+                change = TicketStatusChange(company_id, ticket_id, new_status, changed, occurred)
+                assert await apply_status_change(connection, change) is StatusChangeResult.APPLIED
+
+            async with company_transaction(engine, company_id) as connection:
+                result = await connection.execute(text("""
+                    SELECT status, closed_at, cycle_started_at, next_check_at, last_status_event_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                expected_closed = changed if new_status is TicketStatus.CLOSED else None
+                expected_check = None if new_status is TicketStatus.CLOSED else next_check
+                assert result.one() == (new_status.value, expected_closed, started, expected_check, occurred)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    ("reopened_at", "warning_offset"),
+    [
+        (datetime(2026, 12, 7, 9, tzinfo=UTC), timedelta(minutes=14)),
+        (datetime(2026, 12, 6, 19, tzinfo=UTC), timedelta(0)),
+    ],
+)
+def test_reopening_resets_timers_and_recalculates_using_saved_first_line_policy(
+    migrated_database_dsn: str, reopened_at: datetime, warning_offset: timedelta,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        started = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        monday_open = datetime(2026, 12, 7, 9, tzinfo=UTC)
+        occurred = reopened_at + timedelta(seconds=2)
+        policy = {
+            "l1": {"frt_limit_minutes": 20, "ttr_limit_minutes": 60},
+            "l2": {"frt_limit_minutes": 50, "ttr_limit_minutes": 90},
+        }
+        schedule = {
+            "timezone": "Europe/Moscow",
+            "days": [
+                {"day_of_week": 1, "is_working_day": True, "start_time": "12:00", "end_time": "18:00"}
+            ],
+        }
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, started)
+                await connection.execute(text("""
+                    UPDATE analytics.ticket_state
+                    SET status = 'closed', escalation_level = 'l2', assigned_operator_id = :operator,
+                        escalated_at = :started, first_response_at = :started, closed_at = :started,
+                        frt_deadline = :started, ttr_deadline = :started,
+                        frt_breach_notified = TRUE, ttr_breach_notified = TRUE,
+                        policy = CAST(:policy AS jsonb), schedule = CAST(:schedule AS jsonb)
+                    WHERE ticket_id = :ticket_id
+                """), {
+                    "ticket_id": ticket_id, "operator": uuid4(), "started": started,
+                    "policy": json.dumps(policy), "schedule": json.dumps(schedule),
+                })
+                change = TicketStatusChange(company_id, ticket_id, TicketStatus.NEW, reopened_at, occurred)
+                assert await apply_status_change(connection, change) is StatusChangeResult.APPLIED
+
+            async with company_transaction(engine, company_id) as connection:
+                result = await connection.execute(text("""
+                    SELECT status, escalation_level, assigned_operator_id, escalated_at,
+                           first_response_at, closed_at, frt_breach_notified, ttr_breach_notified,
+                           cycle_started_at, frt_deadline, ttr_deadline, next_check_at,
+                           last_status_event_at, policy, schedule
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert result.one() == (
+                    "new", "l1", None, None, None, None, False, False, reopened_at,
+                    monday_open + timedelta(minutes=20), monday_open + timedelta(minutes=60),
+                    monday_open + warning_offset, occurred, policy, schedule,
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_status_change_ignores_events_older_than_latest_applied_status(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        started = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        newer = started + timedelta(minutes=10)
+        older = newer - timedelta(microseconds=1)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, started)
+                close = TicketStatusChange(company_id, ticket_id, TicketStatus.CLOSED, newer, newer)
+                assert await apply_status_change(connection, close) is StatusChangeResult.APPLIED
+                late = TicketStatusChange(company_id, ticket_id, TicketStatus.NEW, older, older)
+                assert await apply_status_change(connection, late) is StatusChangeResult.STALE
+                result = await connection.execute(text("""
+                    SELECT status, closed_at, last_status_event_at FROM analytics.ticket_state
+                    WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert result.one() == ("closed", newer, newer)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_status_change_does_not_update_another_company_or_create_missing_ticket(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, other_company_id = uuid4(), uuid4()
+        started = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, started)
+                missing = TicketStatusChange(company_id, uuid4(), TicketStatus.CLOSED, started, started)
+                assert await apply_status_change(connection, missing) is StatusChangeResult.NOT_FOUND
+                wrong_company = TicketStatusChange(
+                    other_company_id, ticket_id, TicketStatus.CLOSED, started, started
+                )
+                assert await apply_status_change(connection, wrong_company) is StatusChangeResult.NOT_FOUND
+
+            async with company_transaction(engine, other_company_id) as connection:
+                invisible = TicketStatusChange(other_company_id, ticket_id, TicketStatus.CLOSED, started, started)
+                assert await apply_status_change(connection, invisible) is StatusChangeResult.NOT_FOUND
+
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(text("""
+                    SELECT status FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id}) == "new"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
 
 
 def test_ticket_state_preserves_snapshots_and_unset_timers(migrated_database_dsn: str) -> None:
