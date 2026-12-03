@@ -50,6 +50,19 @@ class TicketStatusChange:
     occurred_at: datetime
 
 
+@dataclass(frozen=True)
+class TicketAssignment:
+    company_id: UUID
+    ticket_id: UUID
+    operator_id: UUID
+    escalation_level: EscalationLevel
+    assigned_at: datetime
+
+
+async def apply_ticket_assignment(connection: AsyncConnection, assignment: TicketAssignment) -> bool:
+    raise NotImplementedError
+
+
 async def apply_ticket_creation(connection: AsyncConnection, creation: TicketCreation) -> bool:
     """Create the first SLA cycle while preserving any existing ticket state."""
     timing = _initial_timing(
