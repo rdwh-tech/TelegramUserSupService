@@ -3,9 +3,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
+from aio_pika import ExchangeType
 from aio_pika.abc import AbstractRobustChannel, AbstractRobustConnection
 from aio_pika.connection import make_url
 from aio_pika.robust_connection import RobustConnection
+
+
+EVENTS_EXCHANGE = "support.events"
+DEAD_LETTER_EXCHANGE = "support.dlx"
+ANALYTICS_QUEUE = "analytics.events"
+ANALYTICS_RETRY_QUEUE = "analytics.events.retry"
+ANALYTICS_DLQ = "analytics.events.dlq"
 
 
 @asynccontextmanager
@@ -25,4 +33,27 @@ async def rabbitmq_connection(amqp_url: str) -> AsyncIterator[AbstractRobustConn
 
 
 async def declare_analytics_topology(channel: AbstractRobustChannel) -> None:
-    raise NotImplementedError
+    events = await channel.declare_exchange(EVENTS_EXCHANGE, ExchangeType.TOPIC, durable=True)
+    dead_letters = await channel.declare_exchange(
+        DEAD_LETTER_EXCHANGE, ExchangeType.DIRECT, durable=True
+    )
+    retry = await channel.declare_queue(
+        ANALYTICS_RETRY_QUEUE,
+        durable=True,
+        arguments={
+            "x-message-ttl": 10_000,
+            "x-dead-letter-exchange": "",
+            "x-dead-letter-routing-key": ANALYTICS_QUEUE,
+        },
+    )
+    await retry.bind(dead_letters, routing_key=ANALYTICS_RETRY_QUEUE)
+    await channel.declare_queue(ANALYTICS_DLQ, durable=True)
+    main = await channel.declare_queue(
+        ANALYTICS_QUEUE,
+        durable=True,
+        arguments={
+            "x-dead-letter-exchange": DEAD_LETTER_EXCHANGE,
+            "x-dead-letter-routing-key": ANALYTICS_RETRY_QUEUE,
+        },
+    )
+    await main.bind(events, routing_key="analytics.#")
