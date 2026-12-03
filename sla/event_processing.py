@@ -39,4 +39,7 @@ async def process_delivery(
     *,
     acknowledge: Callable[[], Awaitable[None]],
 ) -> bool:
-    raise NotImplementedError
+    """Acknowledge this delivery once PostgreSQL has committed its processing."""
+    applied = await process_event_once(engine, event_id, company_id, apply_event)
+    await acknowledge()
+    return applied
