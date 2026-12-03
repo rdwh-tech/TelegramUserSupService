@@ -1,9 +1,11 @@
 from asyncio import timeout
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from copy import deepcopy
 
 import uvicorn
+from aio_pika.abc import AbstractRobustChannel
+from aio_pika.exceptions import AMQPError
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field, SecretStr
@@ -12,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from broker import declare_analytics_topology, rabbitmq_connection
 from database import analytics_transaction, create_db_engine
 from log_format import JsonFormatter
 
@@ -27,14 +30,26 @@ class Settings(BaseSettings):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[dict[str, AsyncEngine | None]]:
-        db_dsn = (settings if settings is not None else Settings()).db_dsn
-        engine = create_db_engine(db_dsn.get_secret_value()) if db_dsn is not None else None
-        try:
-            yield {"db_engine": engine}
-        finally:
-            if engine is not None:
-                await engine.dispose()
+    async def lifespan(
+        _app: FastAPI,
+    ) -> AsyncIterator[dict[str, AsyncEngine | AbstractRobustChannel | None]]:
+        config = settings if settings is not None else Settings()
+        async with AsyncExitStack() as resources:
+            engine = None
+            if config.db_dsn is not None:
+                engine = create_db_engine(config.db_dsn.get_secret_value())
+                resources.push_async_callback(engine.dispose)
+
+            broker_channel = None
+            if config.amqp_url is not None:
+                broker = await resources.enter_async_context(
+                    rabbitmq_connection(config.amqp_url.get_secret_value())
+                )
+                async with timeout(5):
+                    broker_channel = await broker.channel()
+                    await declare_analytics_topology(broker_channel)
+
+            yield {"db_engine": engine, "broker_channel": broker_channel}
 
     app = FastAPI(title="Support SLA", lifespan=lifespan)
 
@@ -45,14 +60,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/ready")
     async def ready(request: Request) -> JSONResponse:
         engine = request.state.db_engine
-        if engine is None:
+        broker_channel = request.state.broker_channel
+        if engine is None or broker_channel is None or broker_channel.is_closed:
             return JSONResponse({"status": "not_ready"}, status_code=503)
 
         try:
             async with timeout(2):
+                await broker_channel.ready()
                 async with analytics_transaction(engine) as connection:
                     await connection.execute(text("SELECT 1"))
-        except (SQLAlchemyError, TimeoutError):
+        except (AMQPError, SQLAlchemyError, TimeoutError):
             return JSONResponse({"status": "not_ready"}, status_code=503)
 
         return JSONResponse({"status": "ok"})
