@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 
@@ -21,4 +22,24 @@ class MessageForSLA:
 
 
 async def record_first_response(connection: AsyncConnection, message: MessageForSLA) -> bool:
-    raise NotImplementedError
+    """Keep the earliest text response in the ticket's current cycle and line."""
+    if message.sender_type != "operator" or not message.has_text:
+        return False
+
+    updated = await connection.scalar(text("""
+        UPDATE analytics.ticket_state
+        SET first_response_at = :created_at, updated_at = CURRENT_TIMESTAMP
+        WHERE ticket_id = :ticket_id AND company_id = :company_id
+          AND escalation_level = :line
+          AND :created_at >= cycle_started_at
+          AND (:line = 'l1' OR escalated_at IS NULL OR :created_at >= escalated_at)
+          AND (closed_at IS NULL OR :created_at <= closed_at)
+          AND (first_response_at IS NULL OR :created_at < first_response_at)
+        RETURNING ticket_id
+    """), {
+        "ticket_id": message.ticket_id,
+        "company_id": message.company_id,
+        "line": message.escalation_level,
+        "created_at": message.created_at,
+    })
+    return updated is not None
