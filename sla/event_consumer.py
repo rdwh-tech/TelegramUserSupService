@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from event_processing import process_event_once
 
 if TYPE_CHECKING:
     from aio_pika.abc import AbstractConnection, AbstractIncomingMessage
 
 
 MAX_DELIVERY_ATTEMPTS = 5
+logger = logging.getLogger(__name__)
 
 
 class InvalidIncomingEvent(ValueError):
@@ -33,7 +38,28 @@ async def consume_events(
     *,
     prefetch_count: int = 10,
 ) -> None:
-    raise NotImplementedError
+    """Consume JSON events using the decoder and handlers supplied by the caller."""
+    def reject_constant(token: str) -> NoReturn:
+        raise ValueError(f"{token} is not valid JSON")
+
+    async def process(body: bytes) -> None:
+        try:
+            payload = json.loads(body.decode("utf-8"), parse_constant=reject_constant)
+        except (ValueError, RecursionError) as error:
+            raise InvalidIncomingEvent("event body must contain valid UTF-8 JSON") from error
+        if not isinstance(payload, dict):
+            raise InvalidIncomingEvent("event body must be a JSON object")
+
+        event = decode(payload)
+        if event is None:
+            logger.warning("Ignoring SLA event with no registered handler")
+            return
+        await process_event_once(engine, event.event_id, event.company_id, event.apply)
+
+    async def dispatch(delivery: AbstractIncomingMessage) -> None:
+        await route_delivery(delivery, connection=connection, queue_name=queue_name, process=process)
+
+    await consume_deliveries(connection, queue_name, dispatch, prefetch_count=prefetch_count)
 
 
 async def route_delivery(
