@@ -5,15 +5,21 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, model_validator
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from ticket_state import (
     EscalationLevel,
+    StatusChangeResult,
     TicketAssignment,
     TicketCreation,
     TicketEscalation,
     TicketStatus,
     TicketStatusChange,
+    apply_status_change,
+    apply_ticket_assignment,
+    apply_ticket_creation,
+    apply_ticket_escalation,
 )
 
 
@@ -155,4 +161,27 @@ def decode_ticket_event(
 
 
 async def apply_ticket_event(connection: AsyncConnection, operation: TicketOperation) -> bool:
-    raise NotImplementedError
+    """Apply a decoded event, allowing a transition with no state row to be retried."""
+    match operation:
+        case TicketCreation():
+            return await apply_ticket_creation(connection, operation)
+        case TicketStatusChange():
+            result = await apply_status_change(connection, operation)
+            if result is StatusChangeResult.NOT_FOUND:
+                raise TicketStateNotReady("ticket state is missing")
+            return result is StatusChangeResult.APPLIED
+        case TicketAssignment():
+            applied = await apply_ticket_assignment(connection, operation)
+        case TicketEscalation():
+            applied = await apply_ticket_escalation(connection, operation)
+
+    if not applied:
+        exists = await connection.scalar(text("""
+            SELECT EXISTS (
+                SELECT 1 FROM analytics.ticket_state
+                WHERE ticket_id = :ticket_id AND company_id = :company_id
+            )
+        """), {"ticket_id": operation.ticket_id, "company_id": operation.company_id})
+        if not exists:
+            raise TicketStateNotReady("ticket state is missing")
+    return applied
