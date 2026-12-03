@@ -17,6 +17,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
+from event_processing import process_event_once
 from main import Settings, create_app
 
 
@@ -213,6 +214,103 @@ async def insert_ticket_state(
         },
     )
     return ticket_id
+
+
+def test_process_event_once_commits_changes_and_skips_duplicate(migrated_database_dsn: str) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id, ticket_id = uuid4(), uuid4(), uuid4()
+
+        async def apply_event(connection: AsyncConnection) -> None:
+            await insert_ticket_state(connection, company_id, datetime.now(UTC), ticket_id=ticket_id)
+
+        async def unexpected_handler(_connection: AsyncConnection) -> None:
+            pytest.fail("the duplicate event called the handler again")
+
+        try:
+            assert await process_event_once(engine, event_id, company_id, apply_event) is True
+            assert await process_event_once(engine, event_id, company_id, unexpected_handler) is False
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(
+                    text("SELECT ticket_id FROM analytics.ticket_state WHERE ticket_id = :ticket_id"),
+                    {"ticket_id": ticket_id},
+                ) == ticket_id
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_event_once_rolls_back_handler_changes_and_can_retry(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id, ticket_id = uuid4(), uuid4(), uuid4()
+
+        async def apply_event(connection: AsyncConnection) -> None:
+            await insert_ticket_state(connection, company_id, datetime.now(UTC), ticket_id=ticket_id)
+
+        async def failing_handler(connection: AsyncConnection) -> None:
+            await apply_event(connection)
+            raise ValueError("handler failed")
+
+        try:
+            with pytest.raises(ValueError, match="handler failed"):
+                await process_event_once(engine, event_id, company_id, failing_handler)
+
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(
+                    text("SELECT event_id FROM analytics.processed_events WHERE event_id = :event_id"),
+                    {"event_id": event_id},
+                ) is None
+                assert await connection.scalar(
+                    text("SELECT ticket_id FROM analytics.ticket_state WHERE ticket_id = :ticket_id"),
+                    {"ticket_id": ticket_id},
+                ) is None
+
+            assert await process_event_once(engine, event_id, company_id, apply_event) is True
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_event_once_applies_one_of_two_concurrent_deliveries(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        handler_entered = asyncio.Event()
+        second_started = asyncio.Event()
+        handler_calls = 0
+
+        async def apply_event(_connection: AsyncConnection) -> None:
+            nonlocal handler_calls
+            handler_calls += 1
+            handler_entered.set()
+            await second_started.wait()
+
+        async def process_second_delivery() -> bool:
+            await handler_entered.wait()
+            second_started.set()
+            return await process_event_once(engine, event_id, company_id, apply_event)
+
+        try:
+            async with asyncio.timeout(5):
+                async with asyncio.TaskGroup() as deliveries:
+                    first = deliveries.create_task(
+                        process_event_once(engine, event_id, company_id, apply_event)
+                    )
+                    second = deliveries.create_task(process_second_delivery())
+            assert first.result() is True
+            assert second.result() is False
+            assert handler_calls == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
 
 
 def test_ticket_state_preserves_snapshots_and_unset_timers(migrated_database_dsn: str) -> None:
