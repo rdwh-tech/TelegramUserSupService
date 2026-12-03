@@ -73,6 +73,14 @@ func (r *PostgresRepository) CreateSLAPolicy(ctx context.Context, companyID uuid
 	}
 	return nil
 }
+func (r *PostgresRepository) CreateBotConfig(ctx context.Context, companyID uuid.UUID, now time.Time) error {
+	if err := r.db.WithContext(ctx).Exec(`INSERT INTO bot_configs
+		(id, company_id, bot_token_hash, welcome_message, is_connected, created_at, updated_at)
+		VALUES (?, ?, '', ?, false, ?, ?)`, uuid.New(), companyID, "Здравствуйте! Чем мы можем помочь?", now, now).Error; err != nil {
+		return r.fail(ctx, "create bot config", err)
+	}
+	return nil
+}
 func (r *PostgresRepository) CreateCompanyAudit(ctx context.Context, companyID, userID uuid.UUID, now time.Time) error {
 	row := models.AuditLog{CompanyID: &companyID, UserID: &userID, ActionType: models.AuditCompanyCreated, CreatedAt: now}
 	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
