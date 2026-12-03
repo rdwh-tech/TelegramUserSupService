@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, time
 from enum import StrEnum
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
@@ -22,6 +23,23 @@ class StatusChangeResult(StrEnum):
     NOT_FOUND = "not_found"
 
 
+class EscalationLevel(StrEnum):
+    L1 = "l1"
+    L2 = "l2"
+
+
+@dataclass(frozen=True)
+class TicketCreation:
+    company_id: UUID
+    ticket_id: UUID
+    status: TicketStatus
+    escalation_level: EscalationLevel
+    created_at: datetime
+    occurred_at: datetime
+    policy: dict[str, Any]
+    schedule: dict[str, Any]
+
+
 @dataclass(frozen=True)
 class TicketStatusChange:
     company_id: UUID
@@ -29,6 +47,10 @@ class TicketStatusChange:
     new_status: TicketStatus
     changed_at: datetime
     occurred_at: datetime
+
+
+async def apply_ticket_creation(connection: AsyncConnection, creation: TicketCreation) -> bool:
+    raise NotImplementedError
 
 
 async def apply_status_change(

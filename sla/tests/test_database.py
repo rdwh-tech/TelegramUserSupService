@@ -3,6 +3,7 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -19,7 +20,15 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
 from main import Settings, create_app
-from ticket_state import StatusChangeResult, TicketStatus, TicketStatusChange, apply_status_change
+from ticket_state import (
+    EscalationLevel,
+    StatusChangeResult,
+    TicketCreation,
+    TicketStatus,
+    TicketStatusChange,
+    apply_status_change,
+    apply_ticket_creation,
+)
 
 
 ALEMBIC_CONFIG = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -215,6 +224,164 @@ async def insert_ticket_state(
         },
     )
     return ticket_id
+
+
+@pytest.fixture
+def ticket_creation() -> TicketCreation:
+    created_at = datetime(2026, 12, 7, 9, tzinfo=UTC)
+    return TicketCreation(
+        company_id=uuid4(),
+        ticket_id=uuid4(),
+        status=TicketStatus.NEW,
+        escalation_level=EscalationLevel.L1,
+        created_at=created_at,
+        occurred_at=created_at + timedelta(seconds=2),
+        policy={
+            "policy_id": str(uuid4()),
+            "version": 1,
+            "l1": {"frt_limit_minutes": 20, "ttr_limit_minutes": 60, "art_limit_minutes": 10},
+            "l2": {"frt_limit_minutes": 50, "ttr_limit_minutes": 90, "art_limit_minutes": 30},
+        },
+        schedule={
+            "timezone": "Europe/Moscow",
+            "days": [
+                {
+                    "day_of_week": day,
+                    "is_working_day": day == 1,
+                    "start_time": "12:00" if day == 1 else None,
+                    "end_time": "18:00" if day == 1 else None,
+                }
+                for day in range(1, 8)
+            ],
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("level", "in_working_hours", "first_response", "resolution", "first_check"),
+    [
+        (EscalationLevel.L1, True, 20, 60, 14),
+        (EscalationLevel.L2, True, 50, 90, 35),
+        (EscalationLevel.L1, False, 20, 60, 0),
+    ],
+)
+def test_ticket_creation_stores_snapshots_and_initial_deadlines(
+    migrated_database_dsn: str,
+    ticket_creation: TicketCreation,
+    level: EscalationLevel,
+    in_working_hours: bool,
+    first_response: int,
+    resolution: int,
+    first_check: int,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        work_starts = ticket_creation.created_at
+        created_at = work_starts if in_working_hours else work_starts - timedelta(hours=5)
+        creation = replace(
+            ticket_creation,
+            escalation_level=level,
+            created_at=created_at,
+            occurred_at=created_at + timedelta(seconds=2),
+        )
+        try:
+            async with company_transaction(engine, creation.company_id) as connection:
+                assert await apply_ticket_creation(connection, creation)
+
+            async with company_transaction(engine, creation.company_id) as connection:
+                result = await connection.execute(text("""
+                    SELECT company_id, status, escalation_level, cycle_started_at,
+                           last_status_event_at, policy, schedule, frt_deadline,
+                           ttr_deadline, next_check_at, first_response_at, closed_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": creation.ticket_id})
+                assert result.one() == (
+                    creation.company_id, "new", level.value, created_at, creation.occurred_at,
+                    creation.policy, creation.schedule,
+                    work_starts + timedelta(minutes=first_response),
+                    work_starts + timedelta(minutes=resolution),
+                    work_starts + timedelta(minutes=first_check), None, None,
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_ticket_creation_leaves_deadlines_unset_for_a_schedule_without_shifts(
+    migrated_database_dsn: str, ticket_creation: TicketCreation,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        creation = replace(
+            ticket_creation,
+            schedule={
+                "timezone": "Europe/Moscow",
+                "days": [
+                    {"day_of_week": day, "is_working_day": False, "start_time": None, "end_time": None}
+                    for day in range(1, 8)
+                ],
+            },
+        )
+        try:
+            async with company_transaction(engine, creation.company_id) as connection:
+                assert await apply_ticket_creation(connection, creation)
+                result = await connection.execute(text("""
+                    SELECT frt_deadline, ttr_deadline, next_check_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": creation.ticket_id})
+                assert result.one() == (None, None, None)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_repeated_ticket_creation_preserves_the_existing_state(
+    migrated_database_dsn: str, ticket_creation: TicketCreation,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        creation = ticket_creation
+        closed_at = creation.created_at + timedelta(minutes=20)
+        try:
+            async with company_transaction(engine, creation.company_id) as connection:
+                assert await apply_ticket_creation(connection, creation)
+                change = TicketStatusChange(
+                    creation.company_id, creation.ticket_id, TicketStatus.CLOSED, closed_at, closed_at
+                )
+                assert await apply_status_change(connection, change) is StatusChangeResult.APPLIED
+
+            async with company_transaction(engine, creation.company_id) as connection:
+                assert not await apply_ticket_creation(connection, creation)
+                result = await connection.execute(text("""
+                    SELECT status, closed_at, last_status_event_at, policy, schedule
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": creation.ticket_id})
+                assert result.one() == ("closed", closed_at, closed_at, creation.policy, creation.schedule)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_ticket_creation_respects_database_company_context(
+    migrated_database_dsn: str, ticket_creation: TicketCreation,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        try:
+            with pytest.raises(DBAPIError) as error:
+                async with company_transaction(engine, uuid4()) as connection:
+                    await apply_ticket_creation(connection, ticket_creation)
+            assert error.value.orig.sqlstate == "42501"
+
+            async with company_transaction(engine, ticket_creation.company_id) as connection:
+                assert await apply_ticket_creation(connection, ticket_creation)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
 
 
 @pytest.mark.parametrize("new_status", [TicketStatus.CLOSED, TicketStatus.WAITING_CLIENT])
