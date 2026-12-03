@@ -25,6 +25,7 @@ from message_processing import (
     open_client_wait,
     record_first_response,
 )
+from rating_processing import TicketRating, record_ticket_rating
 
 
 ALEMBIC_CONFIG = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -826,6 +827,70 @@ def test_response_times_isolate_company_reads_and_writes(migrated_database_dsn: 
 
 INSERT_SYNC_MARKER = text("INSERT INTO analytics.sync_state (key, value) VALUES (:key, :value)")
 SELECT_SYNC_MARKER = text("SELECT value FROM analytics.sync_state WHERE key = :key")
+
+
+@pytest.mark.parametrize("has_operator", [True, False])
+def test_rating_fact_records_the_event_once_without_copying_the_score(
+    migrated_database_dsn: str, has_operator: bool,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, ticket_id = uuid4(), uuid4()
+        operator_id = uuid4() if has_operator else None
+        rated_at = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        rating = TicketRating(
+            company_id=company_id, ticket_id=ticket_id, score=5,
+            handled_by_operator_id=operator_id, rated_at=rated_at,
+        )
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                assert await record_ticket_rating(connection, rating)
+
+            async with company_transaction(engine, company_id) as connection:
+                assert not await record_ticket_rating(connection, rating)
+                result = await connection.execute(text("""
+                    SELECT * FROM analytics.ticket_rating_facts WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                record = result.mappings().one()
+                assert dict(record) == {
+                    "company_id": company_id,
+                    "ticket_id": ticket_id,
+                    "rated_at": rated_at,
+                    "handled_by_operator_id": operator_id,
+                }
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_rating_fact_is_visible_and_writable_only_with_company_context(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, other_company, ticket_id = uuid4(), uuid4(), uuid4()
+        rating = TicketRating(
+            company_id=company_id, ticket_id=ticket_id, score=1,
+            handled_by_operator_id=None, rated_at=datetime(2026, 12, 3, 10, tzinfo=UTC),
+        )
+        try:
+            with pytest.raises(DBAPIError) as error:
+                async with company_transaction(engine, other_company) as connection:
+                    await record_ticket_rating(connection, rating)
+            assert error.value.orig.sqlstate == "42501"
+
+            async with company_transaction(engine, company_id) as connection:
+                assert await record_ticket_rating(connection, rating)
+
+            async with company_transaction(engine, other_company) as connection:
+                assert await connection.scalar(text("""
+                    SELECT count(*) FROM analytics.ticket_rating_facts WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id}) == 0
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
 
 
 def test_sync_state_returns_no_checkpoint_for_new_job(migrated_database_dsn: str) -> None:
