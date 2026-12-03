@@ -21,6 +21,16 @@ class MessageForSLA:
     created_at: datetime
 
 
+async def open_client_wait(
+    connection: AsyncConnection, message: MessageForSLA, *, message_id: UUID
+) -> bool:
+    raise NotImplementedError
+
+
+async def close_client_waits(connection: AsyncConnection, message: MessageForSLA) -> int:
+    raise NotImplementedError
+
+
 async def record_first_response(connection: AsyncConnection, message: MessageForSLA) -> bool:
     """Keep the earliest text response in the ticket's current cycle and line."""
     if message.sender_type != "operator" or not message.has_text:

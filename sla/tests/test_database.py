@@ -18,7 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
 from main import Settings, create_app
-from message_processing import MessageForSLA, MessageSender, record_first_response
+from message_processing import (
+    MessageForSLA,
+    MessageSender,
+    close_client_waits,
+    open_client_wait,
+    record_first_response,
+)
 
 
 ALEMBIC_CONFIG = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -607,6 +613,166 @@ def test_response_times_preserve_answer_and_working_minutes(
             await engine.dispose()
 
     asyncio.run(check_response())
+
+
+async def seed_art_ticket(
+    connection: AsyncConnection, company_id: UUID, started_at: datetime, first_response_at: datetime,
+) -> UUID:
+    ticket_id = await insert_ticket_state(connection, company_id, started_at)
+    await connection.execute(text("""
+        UPDATE analytics.ticket_state
+        SET first_response_at = :responded,
+            schedule = '{
+                "timezone": "Europe/Moscow",
+                "days": [
+                    {"day_of_week": 1, "is_working_day": true, "start_time": "09:00", "end_time": "18:00"},
+                    {"day_of_week": 5, "is_working_day": true, "start_time": "09:00", "end_time": "18:00"}
+                ]
+            }'::jsonb
+        WHERE ticket_id = :ticket_id
+    """), {"ticket_id": ticket_id, "responded": first_response_at})
+    return ticket_id
+
+
+def test_art_wait_starts_only_after_first_response_and_is_stored_once(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, client_message_id = uuid4(), uuid4()
+        start = datetime(2026, 12, 4, 14, tzinfo=UTC)
+        first_response = start + timedelta(minutes=5)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await seed_art_ticket(connection, company_id, start, first_response)
+                initial = MessageForSLA(company_id, ticket_id, "client", True, "l1", start)
+                system = MessageForSLA(
+                    company_id, ticket_id, "system", True, "l1", first_response + timedelta(minutes=1)
+                )
+                follow_up = MessageForSLA(
+                    company_id, ticket_id, "client", False, "l1", first_response + timedelta(minutes=2)
+                )
+                assert not await open_client_wait(connection, initial, message_id=uuid4())
+                assert not await open_client_wait(connection, system, message_id=uuid4())
+                assert await open_client_wait(connection, follow_up, message_id=client_message_id)
+                assert not await open_client_wait(connection, follow_up, message_id=client_message_id)
+
+            async with company_transaction(engine, company_id) as connection:
+                result = await connection.execute(text("""
+                    SELECT client_message_id, client_message_at, answered_at, wait_minutes
+                    FROM analytics.response_times WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert result.all() == [(client_message_id, follow_up.created_at, None, None)]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_art_attachment_reply_closes_prior_waits_and_counts_only_working_hours(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        start = datetime(2026, 12, 4, 14, tzinfo=UTC)
+        reply_at = datetime(2026, 12, 7, 6, 10, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await seed_art_ticket(connection, company_id, start, start)
+                times = (
+                    datetime(2026, 12, 4, 14, 55, tzinfo=UTC),
+                    datetime(2026, 12, 4, 14, 58, 30, tzinfo=UTC),
+                    reply_at + timedelta(minutes=1),
+                )
+                for sent_at in times:
+                    request = MessageForSLA(company_id, ticket_id, "client", True, "l1", sent_at)
+                    assert await open_client_wait(connection, request, message_id=uuid4())
+
+                reply = MessageForSLA(company_id, ticket_id, "operator", False, "l1", reply_at)
+                assert await close_client_waits(connection, reply) == 2
+                assert await close_client_waits(connection, reply) == 0
+
+            async with company_transaction(engine, company_id) as connection:
+                result = await connection.execute(text("""
+                    SELECT client_message_at, answered_at, wait_minutes
+                    FROM analytics.response_times
+                    WHERE ticket_id = :ticket_id ORDER BY client_message_at
+                """), {"ticket_id": ticket_id})
+                assert result.all() == [
+                    (times[0], reply_at, Decimal("15.00")),
+                    (times[1], reply_at, Decimal("11.50")),
+                    (times[2], None, None),
+                ]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_art_delayed_reply_replaces_a_later_reply_and_is_company_scoped(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, other_company = uuid4(), uuid4()
+        start = datetime(2026, 12, 4, 14, tzinfo=UTC)
+        sent_at = start + timedelta(minutes=2)
+        earlier = start + timedelta(minutes=8)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await seed_art_ticket(connection, company_id, start, start)
+                request = MessageForSLA(company_id, ticket_id, "client", True, "l1", sent_at)
+                assert await open_client_wait(connection, request, message_id=uuid4())
+                later_reply = MessageForSLA(
+                    company_id, ticket_id, "operator", True, "l1", start + timedelta(minutes=12)
+                )
+                assert await close_client_waits(connection, later_reply) == 1
+
+            async with company_transaction(engine, other_company) as connection:
+                foreign_reply = MessageForSLA(other_company, ticket_id, "operator", True, "l1", earlier)
+                assert await close_client_waits(connection, foreign_reply) == 0
+
+            async with company_transaction(engine, company_id) as connection:
+                early_reply = MessageForSLA(company_id, ticket_id, "operator", True, "l1", earlier)
+                assert await close_client_waits(connection, early_reply) == 1
+                result = await connection.execute(text("""
+                    SELECT answered_at, wait_minutes FROM analytics.response_times WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert result.one() == (earlier, Decimal("6.00"))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_art_reply_keeps_waits_from_before_reopening_unanswered(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        reopened_at = datetime(2026, 12, 4, 14, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await seed_art_ticket(connection, company_id, reopened_at, reopened_at)
+                previous_wait = await connection.scalar(INSERT_RESPONSE_WAIT, {
+                    "company_id": company_id,
+                    "ticket_id": ticket_id,
+                    "client_message_id": uuid4(),
+                    "client_message_at": reopened_at - timedelta(minutes=5),
+                })
+                reply = MessageForSLA(
+                    company_id, ticket_id, "operator", True, "l1", reopened_at + timedelta(minutes=1)
+                )
+                assert await close_client_waits(connection, reply) == 0
+                assert await connection.scalar(text("""
+                    SELECT answered_at FROM analytics.response_times WHERE id = :id
+                """), {"id": previous_wait}) is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
 
 
 @pytest.mark.parametrize("column", ["ticket_id", "client_message_id", "client_message_at"])
