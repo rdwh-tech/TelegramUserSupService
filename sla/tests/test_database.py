@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
 from main import Settings, create_app
+from message_processing import MessageForSLA, MessageSender, record_first_response
 
 
 ALEMBIC_CONFIG = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -369,6 +370,135 @@ def test_ticket_state_updates_persist_after_transaction(migrated_database_dsn: s
             await engine.dispose()
 
     asyncio.run(check_updates())
+
+
+@pytest.mark.parametrize(
+    ("sender", "has_text"),
+    [("client", True), ("system", True), ("operator", False)],
+)
+def test_message_without_operator_text_does_not_finish_first_response_timer(
+    migrated_database_dsn: str, sender: MessageSender, has_text: bool,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        start = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, start)
+                message = MessageForSLA(company_id, ticket_id, sender, has_text, "l1", start)
+                assert not await record_first_response(connection, message)
+                first_response = await connection.scalar(text("""
+                    SELECT first_response_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert first_response is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_first_response_keeps_the_earliest_text_despite_duplicate_or_late_deliveries(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        start = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        delivered_first = start + timedelta(minutes=5)
+        true_first = start + timedelta(minutes=2)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, start)
+                def operator_message(at: datetime) -> MessageForSLA:
+                    return MessageForSLA(company_id, ticket_id, "operator", True, "l1", at)
+
+                assert await record_first_response(connection, operator_message(delivered_first))
+                assert not await record_first_response(connection, operator_message(delivered_first))
+                assert not await record_first_response(
+                    connection, operator_message(delivered_first + timedelta(minutes=1))
+                )
+                assert await record_first_response(connection, operator_message(true_first))
+                assert not await record_first_response(
+                    connection, operator_message(start - timedelta(microseconds=1))
+                )
+
+            async with company_transaction(engine, company_id) as connection:
+                first_response = await connection.scalar(text("""
+                    SELECT first_response_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert first_response == true_first
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_first_response_uses_the_current_line_and_escalation_time(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        start = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        escalated_at = start + timedelta(minutes=10)
+        response_at = escalated_at + timedelta(minutes=2)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, start)
+                await connection.execute(text("""
+                    UPDATE analytics.ticket_state
+                    SET escalation_level = 'l2', escalated_at = :escalated_at
+                    WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id, "escalated_at": escalated_at})
+                before_escalation = MessageForSLA(
+                    company_id, ticket_id, "operator", True, "l2", escalated_at - timedelta(seconds=1)
+                )
+                wrong_line = MessageForSLA(company_id, ticket_id, "operator", True, "l1", response_at)
+                response = MessageForSLA(company_id, ticket_id, "operator", True, "l2", response_at)
+
+                assert not await record_first_response(connection, before_escalation)
+                assert not await record_first_response(connection, wrong_line)
+                assert await record_first_response(connection, response)
+                assert await connection.scalar(text("""
+                    SELECT first_response_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id}) == response_at
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_delayed_first_response_must_belong_to_company_and_precede_closure(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, foreign_company = uuid4(), uuid4()
+        start = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        closed_at = start + timedelta(minutes=10)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, start)
+                await connection.execute(text("""
+                    UPDATE analytics.ticket_state SET status = 'closed', closed_at = :closed_at
+                    WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id, "closed_at": closed_at})
+                own_late = MessageForSLA(
+                    company_id, ticket_id, "operator", True, "l1", closed_at + timedelta(seconds=1)
+                )
+                foreign = MessageForSLA(foreign_company, ticket_id, "operator", True, "l1", start)
+                own_earlier = MessageForSLA(company_id, ticket_id, "operator", True, "l1", start)
+                assert not await record_first_response(connection, own_late)
+                assert not await record_first_response(connection, foreign)
+                assert await record_first_response(connection, own_earlier)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
 
 
 def test_ticket_state_rejects_changing_the_owning_company(migrated_database_dsn: str) -> None:
