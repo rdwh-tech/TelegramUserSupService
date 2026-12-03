@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 if TYPE_CHECKING:
     from aio_pika.abc import AbstractConnection, AbstractIncomingMessage
@@ -13,6 +16,24 @@ MAX_DELIVERY_ATTEMPTS = 5
 
 class InvalidIncomingEvent(ValueError):
     """The delivery cannot be processed, even if it is received again."""
+
+
+@dataclass(frozen=True)
+class EventToApply:
+    event_id: UUID
+    company_id: UUID
+    apply: Callable[[AsyncConnection], Awaitable[None]]
+
+
+async def consume_events(
+    connection: AbstractConnection,
+    queue_name: str,
+    engine: AsyncEngine,
+    decode: Callable[[dict[str, object]], EventToApply | None],
+    *,
+    prefetch_count: int = 10,
+) -> None:
+    raise NotImplementedError
 
 
 async def route_delivery(

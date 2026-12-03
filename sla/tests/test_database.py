@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -18,7 +19,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
-from event_consumer import consume_deliveries
+from event_consumer import EventToApply, consume_deliveries, consume_events
 from event_processing import process_delivery, process_event_once
 from main import Settings, create_app
 
@@ -514,6 +515,64 @@ def test_consumer_channel_releases_unacknowledged_delivery_after_a_failure(
                     ) is True
                     apply_event.assert_awaited_once()
                     assert await queue.get(fail=False) is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_consumer_pipeline_applies_an_event_once_and_routes_invalid_json_to_dlq(
+    migrated_database_dsn: str, consumer_broker_url: str,
+) -> None:
+    aio_pika = pytest.importorskip("aio_pika")
+
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id, ticket_id = uuid4(), uuid4(), uuid4()
+        deliveries = []
+        applied = 0
+
+        async def apply_event(connection: AsyncConnection) -> None:
+            nonlocal applied
+            applied += 1
+            await insert_ticket_state(connection, company_id, datetime.now(UTC), ticket_id=ticket_id)
+
+        def decode(body: dict[str, object]) -> EventToApply:
+            deliveries.append(body)
+            assert body == {"local_id": str(event_id)}
+            return EventToApply(event_id, company_id, apply_event)
+
+        try:
+            async with asyncio.timeout(10):
+                async with await aio_pika.connect_robust(consumer_broker_url) as connection:
+                    publish_channel = await connection.channel()
+                    queue = await publish_channel.declare_queue(
+                        f"sla-pipeline-test-{uuid4()}", exclusive=True
+                    )
+                    dead_letters = await publish_channel.declare_queue(f"{queue.name}.dlq", exclusive=True)
+                    event = json.dumps({"local_id": str(event_id)}).encode()
+                    for body in (event, event, b"{"):
+                        await publish_channel.default_exchange.publish(
+                            aio_pika.Message(body), routing_key=queue.name
+                        )
+
+                    async with dead_letters.iterator() as rejected:
+                        async with asyncio.TaskGroup() as listeners:
+                            listener = listeners.create_task(
+                                consume_events(connection, queue.name, engine, decode, prefetch_count=1)
+                            )
+                            message = await anext(rejected)
+                            assert message.body == b"{"
+                            await message.ack()
+                            listener.cancel()
+
+            assert len(deliveries) == 2
+            assert applied == 1
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(
+                    text("SELECT ticket_id FROM analytics.ticket_state WHERE ticket_id = :ticket_id"),
+                    {"ticket_id": ticket_id},
+                ) == ticket_id
         finally:
             await engine.dispose()
 

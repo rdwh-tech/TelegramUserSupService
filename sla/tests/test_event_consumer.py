@@ -1,11 +1,12 @@
 import asyncio
 import os
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 
-from event_consumer import InvalidIncomingEvent, route_delivery
+import event_consumer
+from event_consumer import InvalidIncomingEvent, consume_events, route_delivery
 
 
 @pytest.fixture
@@ -126,3 +127,49 @@ def test_successful_delivery_is_acknowledged_and_ack_failure_propagates() -> Non
         connection.channel.assert_not_called()
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("body", [b"{", b"[]", b"null", b"\xff", b'{"value":NaN}'])
+def test_consumer_rejects_invalid_json_before_calling_decoder(
+    body: bytes, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delivery = AsyncMock()
+    delivery.body = body
+    decode = Mock()
+
+    async def deliver_one(_connection, _queue_name, dispatch, **_kwargs) -> None:
+        await dispatch(delivery)
+
+    async def check_invalid(message, *, process, **_kwargs) -> None:
+        with pytest.raises(InvalidIncomingEvent):
+            await process(message.body)
+
+    monkeypatch.setattr(event_consumer, "consume_deliveries", deliver_one)
+    route = AsyncMock(side_effect=check_invalid)
+    monkeypatch.setattr(event_consumer, "route_delivery", route)
+
+    asyncio.run(consume_events(Mock(), "analytics.events", Mock(), decode))
+
+    route.assert_awaited_once()
+    decode.assert_not_called()
+
+
+def test_consumer_acknowledges_a_json_event_without_a_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delivery = AsyncMock()
+    delivery.body = b'{"kind":"unknown-local-event"}'
+    decode = Mock(return_value=None)
+    process_event = AsyncMock()
+
+    async def deliver_one(_connection, _queue_name, dispatch, **_kwargs) -> None:
+        await dispatch(delivery)
+
+    monkeypatch.setattr(event_consumer, "consume_deliveries", deliver_one)
+    monkeypatch.setattr(event_consumer, "process_event_once", process_event, raising=False)
+
+    asyncio.run(consume_events(Mock(), "analytics.events", Mock(), decode))
+
+    decode.assert_called_once_with({"kind": "unknown-local-event"})
+    process_event.assert_not_called()
+    delivery.ack.assert_awaited_once_with()
