@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 from datetime import datetime, time
 from enum import StrEnum
@@ -50,7 +51,60 @@ class TicketStatusChange:
 
 
 async def apply_ticket_creation(connection: AsyncConnection, creation: TicketCreation) -> bool:
-    raise NotImplementedError
+    """Create the first SLA cycle while preserving any existing ticket state."""
+    timing = _initial_timing(
+        creation.schedule, creation.policy[creation.escalation_level], creation.created_at
+    )
+    if creation.status == TicketStatus.CLOSED:
+        timing["next_check_at"] = None
+
+    inserted = await connection.scalar(text("""
+        INSERT INTO analytics.ticket_state (
+            ticket_id, company_id, status, escalation_level, cycle_started_at, policy,
+            schedule, last_status_event_at, frt_deadline, ttr_deadline, next_check_at
+        ) VALUES (
+            :ticket_id, :company_id, :status, :escalation_level, :created_at,
+            CAST(:policy AS jsonb), CAST(:schedule AS jsonb), :occurred_at,
+            :frt_deadline, :ttr_deadline, :next_check_at
+        )
+        ON CONFLICT (ticket_id) DO NOTHING
+        RETURNING ticket_id
+    """), {
+        "ticket_id": creation.ticket_id,
+        "company_id": creation.company_id,
+        "status": creation.status.value,
+        "escalation_level": creation.escalation_level.value,
+        "created_at": creation.created_at,
+        "occurred_at": creation.occurred_at,
+        "policy": json.dumps(creation.policy),
+        "schedule": json.dumps(creation.schedule),
+        **timing,
+    })
+    return inserted is not None
+
+
+def _initial_timing(
+    saved_schedule: dict[str, Any], limits: dict[str, int], started_at: datetime
+) -> dict[str, datetime | None]:
+    shifts = {
+        day["day_of_week"]: (time.fromisoformat(day["start_time"]), time.fromisoformat(day["end_time"]))
+        for day in saved_schedule["days"]
+        if day["is_working_day"]
+    }
+    schedule = WorkingSchedule(timezone=saved_schedule["timezone"], shifts=shifts)
+    frt_minutes = limits["frt_limit_minutes"]
+    ttr_minutes = limits["ttr_limit_minutes"]
+    work_starts_at = next_working_start(schedule, started_at)
+    next_check_at = work_starts_at
+    if work_starts_at == started_at:
+        warning_minutes = min(frt_minutes, ttr_minutes) * 7 / 10
+        next_check_at = add_working_minutes(schedule, started_at, warning_minutes)
+
+    return {
+        "frt_deadline": add_working_minutes(schedule, started_at, frt_minutes),
+        "ttr_deadline": add_working_minutes(schedule, started_at, ttr_minutes),
+        "next_check_at": next_check_at,
+    }
 
 
 async def apply_status_change(
@@ -72,24 +126,7 @@ async def apply_status_change(
 
     timestamps = {"changed_at": change.changed_at, "occurred_at": change.occurred_at}
     if ticket["status"] == TicketStatus.CLOSED and change.new_status == TicketStatus.NEW:
-        saved_schedule = ticket["schedule"]
-        shifts = {
-            day["day_of_week"]: (time.fromisoformat(day["start_time"]), time.fromisoformat(day["end_time"]))
-            for day in saved_schedule["days"]
-            if day["is_working_day"]
-        }
-        schedule = WorkingSchedule(timezone=saved_schedule["timezone"], shifts=shifts)
-        first_line = ticket["policy"]["l1"]
-        frt_minutes = first_line["frt_limit_minutes"]
-        ttr_minutes = first_line["ttr_limit_minutes"]
-        frt_deadline = add_working_minutes(schedule, change.changed_at, frt_minutes)
-        ttr_deadline = add_working_minutes(schedule, change.changed_at, ttr_minutes)
-        work_starts_at = next_working_start(schedule, change.changed_at)
-        next_check_at = work_starts_at
-        if work_starts_at == change.changed_at:
-            warning_minutes = min(frt_minutes, ttr_minutes) * 7 / 10
-            next_check_at = add_working_minutes(schedule, change.changed_at, warning_minutes)
-
+        timing = _initial_timing(ticket["schedule"], ticket["policy"][EscalationLevel.L1], change.changed_at)
         await connection.execute(text("""
             UPDATE analytics.ticket_state
             SET status = 'new', escalation_level = 'l1', assigned_operator_id = NULL,
@@ -99,13 +136,7 @@ async def apply_status_change(
                 ttr_deadline = :ttr_deadline, next_check_at = :next_check_at,
                 last_status_event_at = :occurred_at, updated_at = CURRENT_TIMESTAMP
             WHERE ticket_id = :ticket_id AND company_id = :company_id
-        """), {
-            **identifiers,
-            **timestamps,
-            "frt_deadline": frt_deadline,
-            "ttr_deadline": ttr_deadline,
-            "next_check_at": next_check_at,
-        })
+        """), {**identifiers, **timestamps, **timing})
     else:
         await connection.execute(text("""
             UPDATE analytics.ticket_state
