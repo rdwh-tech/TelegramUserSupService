@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -18,9 +19,23 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
 from main import Settings, create_app
+from message_processing import (
+    MessageForSLA,
+    MessageSender,
+    close_client_waits,
+    open_client_wait,
+    record_first_response,
+)
+from message_rating_events import (
+    MessageTicketNotReady,
+    apply_message_rating_event,
+    decode_message_rating_event,
+)
+from rating_processing import TicketRating, record_ticket_rating
 
 
 ALEMBIC_CONFIG = Path(__file__).resolve().parents[1] / "alembic.ini"
+CONTRACT_EXAMPLES = Path(__file__).resolve().parents[2] / "backend" / "contracts" / "testdata"
 
 
 @pytest.fixture
@@ -371,6 +386,135 @@ def test_ticket_state_updates_persist_after_transaction(migrated_database_dsn: s
     asyncio.run(check_updates())
 
 
+@pytest.mark.parametrize(
+    ("sender", "has_text"),
+    [("client", True), ("system", True), ("operator", False)],
+)
+def test_message_without_operator_text_does_not_finish_first_response_timer(
+    migrated_database_dsn: str, sender: MessageSender, has_text: bool,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        start = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, start)
+                message = MessageForSLA(company_id, ticket_id, sender, has_text, "l1", start)
+                assert not await record_first_response(connection, message)
+                first_response = await connection.scalar(text("""
+                    SELECT first_response_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert first_response is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_first_response_keeps_the_earliest_text_despite_duplicate_or_late_deliveries(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        start = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        delivered_first = start + timedelta(minutes=5)
+        true_first = start + timedelta(minutes=2)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, start)
+                def operator_message(at: datetime) -> MessageForSLA:
+                    return MessageForSLA(company_id, ticket_id, "operator", True, "l1", at)
+
+                assert await record_first_response(connection, operator_message(delivered_first))
+                assert not await record_first_response(connection, operator_message(delivered_first))
+                assert not await record_first_response(
+                    connection, operator_message(delivered_first + timedelta(minutes=1))
+                )
+                assert await record_first_response(connection, operator_message(true_first))
+                assert not await record_first_response(
+                    connection, operator_message(start - timedelta(microseconds=1))
+                )
+
+            async with company_transaction(engine, company_id) as connection:
+                first_response = await connection.scalar(text("""
+                    SELECT first_response_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert first_response == true_first
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_first_response_uses_the_current_line_and_escalation_time(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        start = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        escalated_at = start + timedelta(minutes=10)
+        response_at = escalated_at + timedelta(minutes=2)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, start)
+                await connection.execute(text("""
+                    UPDATE analytics.ticket_state
+                    SET escalation_level = 'l2', escalated_at = :escalated_at
+                    WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id, "escalated_at": escalated_at})
+                before_escalation = MessageForSLA(
+                    company_id, ticket_id, "operator", True, "l2", escalated_at - timedelta(seconds=1)
+                )
+                wrong_line = MessageForSLA(company_id, ticket_id, "operator", True, "l1", response_at)
+                response = MessageForSLA(company_id, ticket_id, "operator", True, "l2", response_at)
+
+                assert not await record_first_response(connection, before_escalation)
+                assert not await record_first_response(connection, wrong_line)
+                assert await record_first_response(connection, response)
+                assert await connection.scalar(text("""
+                    SELECT first_response_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id}) == response_at
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_delayed_first_response_must_belong_to_company_and_precede_closure(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, foreign_company = uuid4(), uuid4()
+        start = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        closed_at = start + timedelta(minutes=10)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await insert_ticket_state(connection, company_id, start)
+                await connection.execute(text("""
+                    UPDATE analytics.ticket_state SET status = 'closed', closed_at = :closed_at
+                    WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id, "closed_at": closed_at})
+                own_late = MessageForSLA(
+                    company_id, ticket_id, "operator", True, "l1", closed_at + timedelta(seconds=1)
+                )
+                foreign = MessageForSLA(foreign_company, ticket_id, "operator", True, "l1", start)
+                own_earlier = MessageForSLA(company_id, ticket_id, "operator", True, "l1", start)
+                assert not await record_first_response(connection, own_late)
+                assert not await record_first_response(connection, foreign)
+                assert await record_first_response(connection, own_earlier)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
 def test_ticket_state_rejects_changing_the_owning_company(migrated_database_dsn: str) -> None:
     async def check_update_policy() -> None:
         engine = create_db_engine(migrated_database_dsn)
@@ -479,6 +623,166 @@ def test_response_times_preserve_answer_and_working_minutes(
     asyncio.run(check_response())
 
 
+async def seed_art_ticket(
+    connection: AsyncConnection, company_id: UUID, started_at: datetime, first_response_at: datetime,
+) -> UUID:
+    ticket_id = await insert_ticket_state(connection, company_id, started_at)
+    await connection.execute(text("""
+        UPDATE analytics.ticket_state
+        SET first_response_at = :responded,
+            schedule = '{
+                "timezone": "Europe/Moscow",
+                "days": [
+                    {"day_of_week": 1, "is_working_day": true, "start_time": "09:00", "end_time": "18:00"},
+                    {"day_of_week": 5, "is_working_day": true, "start_time": "09:00", "end_time": "18:00"}
+                ]
+            }'::jsonb
+        WHERE ticket_id = :ticket_id
+    """), {"ticket_id": ticket_id, "responded": first_response_at})
+    return ticket_id
+
+
+def test_art_wait_starts_only_after_first_response_and_is_stored_once(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, client_message_id = uuid4(), uuid4()
+        start = datetime(2026, 12, 4, 14, tzinfo=UTC)
+        first_response = start + timedelta(minutes=5)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await seed_art_ticket(connection, company_id, start, first_response)
+                initial = MessageForSLA(company_id, ticket_id, "client", True, "l1", start)
+                system = MessageForSLA(
+                    company_id, ticket_id, "system", True, "l1", first_response + timedelta(minutes=1)
+                )
+                follow_up = MessageForSLA(
+                    company_id, ticket_id, "client", False, "l1", first_response + timedelta(minutes=2)
+                )
+                assert not await open_client_wait(connection, initial, message_id=uuid4())
+                assert not await open_client_wait(connection, system, message_id=uuid4())
+                assert await open_client_wait(connection, follow_up, message_id=client_message_id)
+                assert not await open_client_wait(connection, follow_up, message_id=client_message_id)
+
+            async with company_transaction(engine, company_id) as connection:
+                result = await connection.execute(text("""
+                    SELECT client_message_id, client_message_at, answered_at, wait_minutes
+                    FROM analytics.response_times WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert result.all() == [(client_message_id, follow_up.created_at, None, None)]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_art_attachment_reply_closes_prior_waits_and_counts_only_working_hours(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        start = datetime(2026, 12, 4, 14, tzinfo=UTC)
+        reply_at = datetime(2026, 12, 7, 6, 10, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await seed_art_ticket(connection, company_id, start, start)
+                times = (
+                    datetime(2026, 12, 4, 14, 55, tzinfo=UTC),
+                    datetime(2026, 12, 4, 14, 58, 30, tzinfo=UTC),
+                    reply_at + timedelta(minutes=1),
+                )
+                for sent_at in times:
+                    request = MessageForSLA(company_id, ticket_id, "client", True, "l1", sent_at)
+                    assert await open_client_wait(connection, request, message_id=uuid4())
+
+                reply = MessageForSLA(company_id, ticket_id, "operator", False, "l1", reply_at)
+                assert await close_client_waits(connection, reply) == 2
+                assert await close_client_waits(connection, reply) == 0
+
+            async with company_transaction(engine, company_id) as connection:
+                result = await connection.execute(text("""
+                    SELECT client_message_at, answered_at, wait_minutes
+                    FROM analytics.response_times
+                    WHERE ticket_id = :ticket_id ORDER BY client_message_at
+                """), {"ticket_id": ticket_id})
+                assert result.all() == [
+                    (times[0], reply_at, Decimal("15.00")),
+                    (times[1], reply_at, Decimal("11.50")),
+                    (times[2], None, None),
+                ]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_art_delayed_reply_replaces_a_later_reply_and_is_company_scoped(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, other_company = uuid4(), uuid4()
+        start = datetime(2026, 12, 4, 14, tzinfo=UTC)
+        sent_at = start + timedelta(minutes=2)
+        earlier = start + timedelta(minutes=8)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await seed_art_ticket(connection, company_id, start, start)
+                request = MessageForSLA(company_id, ticket_id, "client", True, "l1", sent_at)
+                assert await open_client_wait(connection, request, message_id=uuid4())
+                later_reply = MessageForSLA(
+                    company_id, ticket_id, "operator", True, "l1", start + timedelta(minutes=12)
+                )
+                assert await close_client_waits(connection, later_reply) == 1
+
+            async with company_transaction(engine, other_company) as connection:
+                foreign_reply = MessageForSLA(other_company, ticket_id, "operator", True, "l1", earlier)
+                assert await close_client_waits(connection, foreign_reply) == 0
+
+            async with company_transaction(engine, company_id) as connection:
+                early_reply = MessageForSLA(company_id, ticket_id, "operator", True, "l1", earlier)
+                assert await close_client_waits(connection, early_reply) == 1
+                result = await connection.execute(text("""
+                    SELECT answered_at, wait_minutes FROM analytics.response_times WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                assert result.one() == (earlier, Decimal("6.00"))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_art_reply_keeps_waits_from_before_reopening_unanswered(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        reopened_at = datetime(2026, 12, 4, 14, tzinfo=UTC)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await seed_art_ticket(connection, company_id, reopened_at, reopened_at)
+                previous_wait = await connection.scalar(INSERT_RESPONSE_WAIT, {
+                    "company_id": company_id,
+                    "ticket_id": ticket_id,
+                    "client_message_id": uuid4(),
+                    "client_message_at": reopened_at - timedelta(minutes=5),
+                })
+                reply = MessageForSLA(
+                    company_id, ticket_id, "operator", True, "l1", reopened_at + timedelta(minutes=1)
+                )
+                assert await close_client_waits(connection, reply) == 0
+                assert await connection.scalar(text("""
+                    SELECT answered_at FROM analytics.response_times WHERE id = :id
+                """), {"id": previous_wait}) is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("column", ["ticket_id", "client_message_id", "client_message_at"])
 def test_response_times_require_message_metadata(
     migrated_database_dsn: str, column: str
@@ -530,6 +834,164 @@ def test_response_times_isolate_company_reads_and_writes(migrated_database_dsn: 
 
 INSERT_SYNC_MARKER = text("INSERT INTO analytics.sync_state (key, value) VALUES (:key, :value)")
 SELECT_SYNC_MARKER = text("SELECT value FROM analytics.sync_state WHERE key = :key")
+
+
+@pytest.mark.parametrize("has_operator", [True, False])
+def test_rating_fact_records_the_event_once_without_copying_the_score(
+    migrated_database_dsn: str, has_operator: bool,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, ticket_id = uuid4(), uuid4()
+        operator_id = uuid4() if has_operator else None
+        rated_at = datetime(2026, 12, 3, 10, tzinfo=UTC)
+        rating = TicketRating(
+            company_id=company_id, ticket_id=ticket_id, score=5,
+            handled_by_operator_id=operator_id, rated_at=rated_at,
+        )
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                assert await record_ticket_rating(connection, rating)
+
+            async with company_transaction(engine, company_id) as connection:
+                assert not await record_ticket_rating(connection, rating)
+                result = await connection.execute(text("""
+                    SELECT * FROM analytics.ticket_rating_facts WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+                record = result.mappings().one()
+                assert dict(record) == {
+                    "company_id": company_id,
+                    "ticket_id": ticket_id,
+                    "rated_at": rated_at,
+                    "handled_by_operator_id": operator_id,
+                }
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_rating_fact_is_visible_and_writable_only_with_company_context(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, other_company, ticket_id = uuid4(), uuid4(), uuid4()
+        rating = TicketRating(
+            company_id=company_id, ticket_id=ticket_id, score=1,
+            handled_by_operator_id=None, rated_at=datetime(2026, 12, 3, 10, tzinfo=UTC),
+        )
+        try:
+            with pytest.raises(DBAPIError) as error:
+                async with company_transaction(engine, other_company) as connection:
+                    await record_ticket_rating(connection, rating)
+            assert error.value.orig.sqlstate == "42501"
+
+            async with company_transaction(engine, company_id) as connection:
+                assert await record_ticket_rating(connection, rating)
+
+            async with company_transaction(engine, other_company) as connection:
+                assert await connection.scalar(text("""
+                    SELECT count(*) FROM analytics.ticket_rating_facts WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id}) == 0
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_message_and_rating_events_update_frt_art_and_csat_together(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        example = json.loads((CONTRACT_EXAMPLES / "analytics_message_created.json").read_bytes())
+        rating = json.loads((CONTRACT_EXAMPLES / "analytics_ticket_rated.json").read_bytes())
+        first_reply_at = datetime(2026, 12, 4, 14, tzinfo=UTC)
+        next_question_at = first_reply_at + timedelta(minutes=5)
+        second_reply_at = next_question_at + timedelta(minutes=7)
+        rated_at = second_reply_at + timedelta(minutes=4)
+
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await seed_art_ticket(
+                    connection, company_id, first_reply_at - timedelta(minutes=10), first_reply_at
+                )
+                await connection.execute(text("""
+                    UPDATE analytics.ticket_state SET first_response_at = NULL
+                    WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+
+                operator = {**example["payload"], "ticket_id": str(ticket_id)}
+                first_reply = {**operator, "created_at": first_reply_at.isoformat()}
+                question = {
+                    **operator, "sender_type": "client", "sender_user_id": None,
+                    "message_id": str(uuid4()), "created_at": next_question_at.isoformat(),
+                    "is_first_operator_response": False,
+                }
+                second_reply = {
+                    **operator, "message_id": str(uuid4()), "created_at": second_reply_at.isoformat(),
+                    "is_first_operator_response": False,
+                }
+                rating_payload = {
+                    **rating["payload"], "ticket_id": str(ticket_id), "rated_at": rated_at.isoformat(),
+                }
+
+                deliveries = [
+                    ("message.created", first_reply, True),
+                    ("message.created", question, True),
+                    ("message.created", question, False),
+                    ("message.created", second_reply, True),
+                    ("message.created", second_reply, False),
+                    ("ticket.rated", rating_payload, True),
+                    ("ticket.rated", rating_payload, False),
+                ]
+                for event_type, payload, expected in deliveries:
+                    operation = decode_message_rating_event(event_type, company_id=company_id, payload=payload)
+                    assert operation is not None
+                    assert await apply_message_rating_event(connection, operation) is expected
+
+            async with company_transaction(engine, company_id) as connection:
+                parameters = {"ticket_id": ticket_id}
+                assert await connection.scalar(text("""
+                    SELECT first_response_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), parameters) == first_reply_at
+                waits = await connection.execute(text("""
+                    SELECT answered_at, wait_minutes FROM analytics.response_times
+                    WHERE ticket_id = :ticket_id
+                """), parameters)
+                assert waits.all() == [(second_reply_at, Decimal("7.00"))]
+                facts = await connection.execute(text("""
+                    SELECT rated_at, handled_by_operator_id FROM analytics.ticket_rating_facts
+                    WHERE ticket_id = :ticket_id
+                """), parameters)
+                assert facts.all() == [(rated_at, UUID(rating_payload["handled_by_operator_id"]))]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_message_without_ticket_state_can_be_retried(migrated_database_dsn: str) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        event = json.loads((CONTRACT_EXAMPLES / "analytics_message_created.json").read_bytes())
+        operation = decode_message_rating_event(
+            event["event_type"], company_id=company_id,
+            payload={**event["payload"], "ticket_id": str(uuid4())},
+        )
+        assert operation is not None
+        try:
+            with pytest.raises(MessageTicketNotReady):
+                async with company_transaction(engine, company_id) as connection:
+                    await apply_message_rating_event(connection, operation)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
 
 
 def test_sync_state_returns_no_checkpoint_for_new_job(migrated_database_dsn: str) -> None:
