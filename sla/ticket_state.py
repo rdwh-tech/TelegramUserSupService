@@ -60,7 +60,23 @@ class TicketAssignment:
 
 
 async def apply_ticket_assignment(connection: AsyncConnection, assignment: TicketAssignment) -> bool:
-    raise NotImplementedError
+    """Apply the operator assignment to the active cycle within the caller's company."""
+    updated = await connection.scalar(text("""
+        UPDATE analytics.ticket_state
+        SET assigned_operator_id = :operator_id, escalation_level = :line,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE ticket_id = :ticket_id AND company_id = :company_id
+          AND status <> 'closed' AND cycle_started_at <= :assigned_at
+          AND (escalated_at IS NULL OR (escalated_at <= :assigned_at AND :line = 'l2'))
+        RETURNING ticket_id
+    """), {
+        "ticket_id": assignment.ticket_id,
+        "company_id": assignment.company_id,
+        "operator_id": assignment.operator_id,
+        "line": assignment.escalation_level.value,
+        "assigned_at": assignment.assigned_at,
+    })
+    return updated is not None
 
 
 async def apply_ticket_creation(connection: AsyncConnection, creation: TicketCreation) -> bool:
