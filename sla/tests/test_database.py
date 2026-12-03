@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -25,10 +26,16 @@ from message_processing import (
     open_client_wait,
     record_first_response,
 )
+from message_rating_events import (
+    MessageTicketNotReady,
+    apply_message_rating_event,
+    decode_message_rating_event,
+)
 from rating_processing import TicketRating, record_ticket_rating
 
 
 ALEMBIC_CONFIG = Path(__file__).resolve().parents[1] / "alembic.ini"
+CONTRACT_EXAMPLES = Path(__file__).resolve().parents[2] / "backend" / "contracts" / "testdata"
 
 
 @pytest.fixture
@@ -887,6 +894,100 @@ def test_rating_fact_is_visible_and_writable_only_with_company_context(
                 assert await connection.scalar(text("""
                     SELECT count(*) FROM analytics.ticket_rating_facts WHERE ticket_id = :ticket_id
                 """), {"ticket_id": ticket_id}) == 0
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_message_and_rating_events_update_frt_art_and_csat_together(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        example = json.loads((CONTRACT_EXAMPLES / "analytics_message_created.json").read_bytes())
+        rating = json.loads((CONTRACT_EXAMPLES / "analytics_ticket_rated.json").read_bytes())
+        first_reply_at = datetime(2026, 12, 4, 14, tzinfo=UTC)
+        next_question_at = first_reply_at + timedelta(minutes=5)
+        second_reply_at = next_question_at + timedelta(minutes=7)
+        rated_at = second_reply_at + timedelta(minutes=4)
+
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                ticket_id = await seed_art_ticket(
+                    connection, company_id, first_reply_at - timedelta(minutes=10), first_reply_at
+                )
+                await connection.execute(text("""
+                    UPDATE analytics.ticket_state SET first_response_at = NULL
+                    WHERE ticket_id = :ticket_id
+                """), {"ticket_id": ticket_id})
+
+                operator = {**example["payload"], "ticket_id": str(ticket_id)}
+                first_reply = {**operator, "created_at": first_reply_at.isoformat()}
+                question = {
+                    **operator, "sender_type": "client", "sender_user_id": None,
+                    "message_id": str(uuid4()), "created_at": next_question_at.isoformat(),
+                    "is_first_operator_response": False,
+                }
+                second_reply = {
+                    **operator, "message_id": str(uuid4()), "created_at": second_reply_at.isoformat(),
+                    "is_first_operator_response": False,
+                }
+                rating_payload = {
+                    **rating["payload"], "ticket_id": str(ticket_id), "rated_at": rated_at.isoformat(),
+                }
+
+                deliveries = [
+                    ("message.created", first_reply, True),
+                    ("message.created", question, True),
+                    ("message.created", question, False),
+                    ("message.created", second_reply, True),
+                    ("message.created", second_reply, False),
+                    ("ticket.rated", rating_payload, True),
+                    ("ticket.rated", rating_payload, False),
+                ]
+                for event_type, payload, expected in deliveries:
+                    operation = decode_message_rating_event(event_type, company_id=company_id, payload=payload)
+                    assert operation is not None
+                    assert await apply_message_rating_event(connection, operation) is expected
+
+            async with company_transaction(engine, company_id) as connection:
+                parameters = {"ticket_id": ticket_id}
+                assert await connection.scalar(text("""
+                    SELECT first_response_at
+                    FROM analytics.ticket_state WHERE ticket_id = :ticket_id
+                """), parameters) == first_reply_at
+                waits = await connection.execute(text("""
+                    SELECT answered_at, wait_minutes FROM analytics.response_times
+                    WHERE ticket_id = :ticket_id
+                """), parameters)
+                assert waits.all() == [(second_reply_at, Decimal("7.00"))]
+                facts = await connection.execute(text("""
+                    SELECT rated_at, handled_by_operator_id FROM analytics.ticket_rating_facts
+                    WHERE ticket_id = :ticket_id
+                """), parameters)
+                assert facts.all() == [(rated_at, UUID(rating_payload["handled_by_operator_id"]))]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_message_without_ticket_state_can_be_retried(migrated_database_dsn: str) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = uuid4()
+        event = json.loads((CONTRACT_EXAMPLES / "analytics_message_created.json").read_bytes())
+        operation = decode_message_rating_event(
+            event["event_type"], company_id=company_id,
+            payload={**event["payload"], "ticket_id": str(uuid4())},
+        )
+        assert operation is not None
+        try:
+            with pytest.raises(MessageTicketNotReady):
+                async with company_transaction(engine, company_id) as connection:
+                    await apply_message_rating_event(connection, operation)
         finally:
             await engine.dispose()
 
