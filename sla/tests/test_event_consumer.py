@@ -7,7 +7,14 @@ from uuid import uuid4
 import pytest
 
 import event_consumer
-from event_consumer import EventEnvelope, InvalidIncomingEvent, consume_events, decode_event, route_delivery
+from event_consumer import (
+    EventEnvelope,
+    InvalidIncomingEvent,
+    consume_deliveries,
+    consume_events,
+    decode_event,
+    route_delivery,
+)
 
 
 @pytest.fixture
@@ -256,3 +263,42 @@ def test_decode_event_ignores_unknown_type_after_validation(envelope_payload: di
 
     with pytest.raises(InvalidIncomingEvent, match="envelope"):
         decode_event({**payload, "schema_version": 2}, handlers={})
+
+
+def test_stopping_consumer_finishes_in_progress_delivery_before_closing_channel() -> None:
+    async def check() -> None:
+        message = Mock()
+        deliveries = AsyncMock()
+        deliveries.__aenter__.return_value = deliveries
+        deliveries.__aiter__.return_value = [message]
+        queue = Mock()
+        queue.iterator.return_value = deliveries
+        channel = AsyncMock()
+        channel.__aenter__.return_value = channel
+        channel.get_queue.return_value = queue
+        connection = Mock()
+        connection.channel.return_value = channel
+        processing_started = asyncio.Event()
+        allow_ack = asyncio.Event()
+
+        async def dispatch(delivery) -> None:
+            processing_started.set()
+            await allow_ack.wait()
+            delivery.ack()
+
+        listener = asyncio.create_task(consume_deliveries(connection, "analytics.events", dispatch))
+        try:
+            async with asyncio.timeout(3):
+                await processing_started.wait()
+                listener.cancel()
+                await asyncio.sleep(0)
+                channel.__aexit__.assert_not_called()
+        finally:
+            allow_ack.set()
+            with pytest.raises(asyncio.CancelledError):
+                await listener
+
+        message.ack.assert_called_once_with()
+        channel.__aexit__.assert_awaited_once()
+
+    asyncio.run(check())
