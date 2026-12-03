@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -177,4 +178,9 @@ async def consume_deliveries(
         queue = await channel.get_queue(queue_name)
         async with queue.iterator(no_ack=False) as deliveries:
             async for delivery in deliveries:
-                await dispatch(delivery)
+                processing = asyncio.create_task(dispatch(delivery))
+                try:
+                    await asyncio.shield(processing)
+                except asyncio.CancelledError:
+                    await processing
+                    raise
