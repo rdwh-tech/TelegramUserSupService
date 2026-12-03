@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NoReturn
 from uuid import UUID
 
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from event_processing import process_event_once
@@ -23,11 +24,29 @@ class InvalidIncomingEvent(ValueError):
     """The delivery cannot be processed, even if it is received again."""
 
 
+class EventEnvelope(BaseModel):
+    event_id: UUID
+    event_type: str
+    schema_version: int = Field(strict=True, ge=1, le=1)
+    occurred_at: AwareDatetime
+    company_id: UUID
+    correlation_id: UUID
+    payload: dict[str, object]
+
+
 @dataclass(frozen=True)
 class EventToApply:
     event_id: UUID
     company_id: UUID
     apply: Callable[[AsyncConnection], Awaitable[None]]
+
+
+def decode_event(
+    payload: dict[str, object],
+    *,
+    handlers: Mapping[str, Callable[[AsyncConnection, EventEnvelope], Awaitable[None]]],
+) -> EventToApply | None:
+    raise NotImplementedError
 
 
 async def consume_events(

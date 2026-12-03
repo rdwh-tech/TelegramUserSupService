@@ -1,12 +1,13 @@
 import asyncio
 import os
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 
 import event_consumer
-from event_consumer import InvalidIncomingEvent, consume_events, route_delivery
+from event_consumer import EventEnvelope, InvalidIncomingEvent, consume_events, decode_event, route_delivery
 
 
 @pytest.fixture
@@ -173,3 +174,85 @@ def test_consumer_acknowledges_a_json_event_without_a_handler(
     decode.assert_called_once_with({"kind": "unknown-local-event"})
     process_event.assert_not_called()
     delivery.ack.assert_awaited_once_with()
+
+
+@pytest.fixture
+def envelope_payload() -> dict[str, object]:
+    return {
+        "event_id": str(uuid4()),
+        "event_type": "ticket.created",
+        "schema_version": 1,
+        "occurred_at": "2026-12-03T10:15:30+03:00",
+        "company_id": str(uuid4()),
+        "correlation_id": str(uuid4()),
+        "payload": {"future_optional_field": True},
+    }
+
+
+def test_decode_event_dispatches_the_validated_envelope(envelope_payload: dict[str, object]) -> None:
+    handler = AsyncMock()
+    connection = Mock()
+    event = decode_event(
+        {**envelope_payload, "future_metadata": {}}, handlers={"ticket.created": handler}
+    )
+
+    assert event is not None
+    assert str(event.event_id) == envelope_payload["event_id"]
+    assert str(event.company_id) == envelope_payload["company_id"]
+    asyncio.run(event.apply(connection))
+
+    handler.assert_awaited_once()
+    actual_connection, envelope = handler.await_args.args
+    assert actual_connection is connection
+    assert isinstance(envelope, EventEnvelope)
+    assert str(envelope.correlation_id) == envelope_payload["correlation_id"]
+    assert envelope.occurred_at == datetime.fromisoformat(envelope_payload["occurred_at"])
+    assert envelope.occurred_at.utcoffset() == timedelta(hours=3)
+    assert envelope.payload == {"future_optional_field": True}
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["event_id", "event_type", "schema_version", "occurred_at", "company_id", "correlation_id", "payload"],
+)
+def test_decode_event_requires_every_envelope_field(
+    envelope_payload: dict[str, object], field: str,
+) -> None:
+    payload = {key: value for key, value in envelope_payload.items() if key != field}
+
+    with pytest.raises(InvalidIncomingEvent, match="envelope"):
+        decode_event(payload, handlers={})
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("schema_version", 2),
+        ("schema_version", True),
+        ("schema_version", "1"),
+        ("schema_version", 1.0),
+        ("occurred_at", 1_767_430_000),
+        ("occurred_at", "2026-12-03T10:15:30"),
+        ("occurred_at", "2026-12-03T10:15Z"),
+        ("occurred_at", "2026-02-31T10:15:30Z"),
+        ("event_type", 100),
+        ("event_id", "not-a-uuid"),
+        ("company_id", "00000000-0000-0000-0000-000000000000"),
+        ("correlation_id", None),
+        ("payload", []),
+    ],
+)
+def test_decode_event_rejects_malformed_envelopes(
+    envelope_payload: dict[str, object], field: str, value: object,
+) -> None:
+    with pytest.raises(InvalidIncomingEvent, match="envelope"):
+        decode_event({**envelope_payload, field: value}, handlers={})
+
+
+def test_decode_event_ignores_unknown_type_after_validation(envelope_payload: dict[str, object]) -> None:
+    payload = {**envelope_payload, "event_type": "unregistered.event"}
+
+    assert decode_event(payload, handlers={"ticket.created": AsyncMock()}) is None
+
+    with pytest.raises(InvalidIncomingEvent, match="envelope"):
+        decode_event({**payload, "schema_version": 2}, handlers={})

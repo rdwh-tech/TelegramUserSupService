@@ -3,6 +3,7 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -19,7 +20,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
-from event_consumer import EventToApply, consume_deliveries, consume_events
+from event_consumer import EventEnvelope, consume_deliveries, consume_events, decode_event
 from event_processing import process_delivery, process_event_once
 from main import Settings, create_app
 
@@ -529,18 +530,16 @@ def test_consumer_pipeline_applies_an_event_once_and_routes_invalid_json_to_dlq(
     async def check() -> None:
         engine = create_db_engine(migrated_database_dsn)
         company_id, event_id, ticket_id = uuid4(), uuid4(), uuid4()
-        deliveries = []
         applied = 0
 
-        async def apply_event(connection: AsyncConnection) -> None:
+        async def apply_event(connection: AsyncConnection, envelope: EventEnvelope) -> None:
             nonlocal applied
             applied += 1
+            assert envelope.event_id == event_id
+            assert envelope.company_id == company_id
             await insert_ticket_state(connection, company_id, datetime.now(UTC), ticket_id=ticket_id)
 
-        def decode(body: dict[str, object]) -> EventToApply:
-            deliveries.append(body)
-            assert body == {"local_id": str(event_id)}
-            return EventToApply(event_id, company_id, apply_event)
+        decode = partial(decode_event, handlers={"ticket.created": apply_event})
 
         try:
             async with asyncio.timeout(10):
@@ -550,8 +549,18 @@ def test_consumer_pipeline_applies_an_event_once_and_routes_invalid_json_to_dlq(
                         f"sla-pipeline-test-{uuid4()}", exclusive=True
                     )
                     dead_letters = await publish_channel.declare_queue(f"{queue.name}.dlq", exclusive=True)
-                    event = json.dumps({"local_id": str(event_id)}).encode()
-                    for body in (event, event, b"{"):
+                    envelope = {
+                        "event_id": str(event_id),
+                        "event_type": "ticket.created",
+                        "schema_version": 1,
+                        "occurred_at": "2026-12-03T10:15:30Z",
+                        "company_id": str(company_id),
+                        "correlation_id": str(uuid4()),
+                        "payload": {},
+                    }
+                    event = json.dumps(envelope).encode()
+                    unsupported = json.dumps({**envelope, "schema_version": 2}).encode()
+                    for body in (event, event, b"{", unsupported):
                         await publish_channel.default_exchange.publish(
                             aio_pika.Message(body), routing_key=queue.name
                         )
@@ -561,12 +570,12 @@ def test_consumer_pipeline_applies_an_event_once_and_routes_invalid_json_to_dlq(
                             listener = listeners.create_task(
                                 consume_events(connection, queue.name, engine, decode, prefetch_count=1)
                             )
-                            message = await anext(rejected)
-                            assert message.body == b"{"
-                            await message.ack()
+                            for rejected_body in (b"{", unsupported):
+                                message = await anext(rejected)
+                                assert message.body == rejected_body
+                                await message.ack()
                             listener.cancel()
 
-            assert len(deliveries) == 2
             assert applied == 1
             async with company_transaction(engine, company_id) as connection:
                 assert await connection.scalar(
