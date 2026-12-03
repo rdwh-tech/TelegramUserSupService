@@ -14,4 +14,10 @@ async def consume_deliveries(
     *,
     prefetch_count: int = 10,
 ) -> None:
-    raise NotImplementedError
+    """Read from an existing queue, leaving acknowledgement to the dispatch handler."""
+    async with connection.channel() as channel:
+        await channel.set_qos(prefetch_count=prefetch_count)
+        queue = await channel.get_queue(queue_name)
+        async with queue.iterator(no_ack=False) as deliveries:
+            async for delivery in deliveries:
+                await dispatch(delivery)
