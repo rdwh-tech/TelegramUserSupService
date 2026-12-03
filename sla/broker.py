@@ -14,10 +14,27 @@ DEAD_LETTER_EXCHANGE = "support.dlx"
 ANALYTICS_QUEUE = "analytics.events"
 ANALYTICS_RETRY_QUEUE = "analytics.events.retry"
 ANALYTICS_DLQ = "analytics.events.dlq"
+MAX_RECONNECT_DELAY = 30
 
 
 def configure_reconnect_backoff(connection: RobustConnection) -> None:
-    raise NotImplementedError
+    initial_delay = min(max(connection.reconnect_interval, 1), MAX_RECONNECT_DELAY)
+    connection.reconnect_interval = initial_delay
+
+    def on_close(
+        _sender: AbstractRobustConnection, _error: BaseException | None
+    ) -> None:
+        # aio-pika clears transport before dialing and reports failed dials through close callbacks.
+        if connection.transport is None:
+            connection.reconnect_interval = min(
+                connection.reconnect_interval * 2, MAX_RECONNECT_DELAY
+            )
+
+    def on_reconnect(_sender: AbstractRobustConnection) -> None:
+        connection.reconnect_interval = initial_delay
+
+    connection.close_callbacks.add(on_close)
+    connection.reconnect_callbacks.add(on_reconnect)
 
 
 @asynccontextmanager
@@ -31,6 +48,7 @@ async def rabbitmq_connection(amqp_url: str) -> AsyncIterator[AbstractRobustConn
         raise ValueError("RabbitMQ URL must use amqp:// or amqps:// and include a host") from None
 
     async with RobustConnection(url) as connection:
+        configure_reconnect_backoff(connection)
         async with timeout(5):
             await connection.connect(timeout=5)
         yield connection
