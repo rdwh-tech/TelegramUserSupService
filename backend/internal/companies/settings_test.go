@@ -13,11 +13,14 @@ import (
 )
 
 type settingsRepoStub struct {
-	company  Company
-	config   BotSettings
-	faqs     map[uuid.UUID]FAQ
-	events   []string
-	eventErr error
+	company   Company
+	config    BotSettings
+	faqs      map[uuid.UUID]FAQ
+	days      []Schedule
+	policy    SLA
+	snapshots int
+	events    []string
+	eventErr  error
 }
 
 func (r *settingsRepoStub) WithinCompany(_ context.Context, id uuid.UUID, fn func(SettingsRepository) error) error {
@@ -84,6 +87,32 @@ func (r *settingsRepoStub) EmitSettingsEvent(_ context.Context, _ uuid.UUID, eve
 	return nil
 }
 func (r *settingsRepoStub) AuditSettings(context.Context, uuid.UUID, uuid.UUID, string, uuid.UUID, time.Time) error {
+	return nil
+}
+func (r *settingsRepoStub) LockCompany(ctx context.Context, id uuid.UUID) (Company, error) {
+	return r.Company(ctx, id)
+}
+func (r *settingsRepoStub) SaveCompany(_ context.Context, value Company) error {
+	r.company = value
+	return nil
+}
+func (r *settingsRepoStub) Schedule(context.Context, uuid.UUID) ([]Schedule, error) {
+	return r.days, nil
+}
+func (r *settingsRepoStub) SaveSchedule(_ context.Context, _ uuid.UUID, days []Schedule) error {
+	r.days = days
+	return nil
+}
+func (r *settingsRepoStub) SnapshotSchedule(context.Context, uuid.UUID, bool) error {
+	r.snapshots++
+	return nil
+}
+func (r *settingsRepoStub) ActiveSLA(context.Context, uuid.UUID) (SLA, error) { return r.policy, nil }
+func (r *settingsRepoStub) SaveSLA(_ context.Context, next SLA, _ uuid.UUID) error {
+	r.policy = next
+	return nil
+}
+func (r *settingsRepoStub) AuditCompanyChange(context.Context, uuid.UUID, uuid.UUID, string, time.Time) error {
 	return nil
 }
 

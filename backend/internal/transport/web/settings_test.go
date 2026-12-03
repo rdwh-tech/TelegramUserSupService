@@ -28,6 +28,25 @@ type settingsServiceStub struct {
 	err       error
 }
 
+func (s *settingsServiceStub) GetCompany(context.Context, auth.Principal) (companies.Company, error) {
+	return companies.Company{ID: s.companyID}, s.err
+}
+func (s *settingsServiceStub) UpdateCompany(context.Context, auth.Principal, companies.CompanyPatch) (companies.Company, error) {
+	return companies.Company{ID: s.companyID}, s.err
+}
+func (s *settingsServiceStub) GetSchedule(context.Context, auth.Principal) ([]companies.Schedule, error) {
+	return nil, s.err
+}
+func (s *settingsServiceStub) UpdateSchedule(context.Context, auth.Principal, []companies.SchedulePatch) ([]companies.Schedule, error) {
+	return nil, s.err
+}
+func (s *settingsServiceStub) GetSLA(context.Context, auth.Principal) (companies.SLA, error) {
+	return companies.SLA{}, s.err
+}
+func (s *settingsServiceStub) UpdateSLA(context.Context, auth.Principal, companies.SLAPatch) (companies.SLA, error) {
+	return companies.SLA{}, s.err
+}
+
 func (s *settingsServiceStub) GetBotSettings(context.Context, auth.Principal) (companies.BotSettings, error) {
 	return s.config, s.err
 }
@@ -92,5 +111,32 @@ func TestCompanySettingsHandlers(t *testing.T) {
 	response = call(http.MethodDelete, "/api/company/faqs/invalid", "")
 	if response.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid FAQ ID: %d", response.Code)
+	}
+}
+
+func TestCompanyProfileScheduleAndSLAHandlers(t *testing.T) {
+	id := uuid.New()
+	authn := &ticketAuthStub{principal: auth.Principal{User: auth.User{CompanyID: &id, Role: auth.RoleAdmin}}}
+	s := &settingsServiceStub{companyID: id}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := app.NewRouterWithAuth(func(context.Context) error { return nil }, time.Second, logger, webtransport.NewHandlerWithSettings(authn, nil, nil, nil, s, logger))
+	for _, tc := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{http.MethodGet, "/api/company", "", 200},
+		{http.MethodPut, "/api/company", `{"name":"Updated"}`, 200},
+		{http.MethodGet, "/api/company/schedule", "", 200},
+		{http.MethodPut, "/api/company/schedule", `[{"dayOfWeek":1,"isWorkingDay":false}]`, 200},
+		{http.MethodGet, "/api/company/sla", "", 200},
+		{http.MethodPut, "/api/company/sla", `{"frtLimitMinutesL1":15,"ttrLimitMinutesL1":120}`, 200},
+		{http.MethodPut, "/api/company/sla", `{"unknown":true}`, 422},
+	} {
+		request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != tc.want {
+			t.Fatalf("%s %s: %d %s", tc.method, tc.path, response.Code, response.Body.String())
+		}
 	}
 }

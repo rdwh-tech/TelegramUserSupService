@@ -153,3 +153,73 @@ func TestSettingsRepositoryTenantIsolationAndOutbox(t *testing.T) {
 		t.Fatalf("cross-company delete error=%v", err)
 	}
 }
+
+func TestCompanyScheduleAndSLAVersions(t *testing.T) {
+	db := settingsTestDB(t)
+	companyID, adminID, originalPolicyID := uuid.New(), uuid.New(), uuid.New()
+	if err := db.Exec(`INSERT INTO companies(id, name) VALUES (?, 'Before')`, companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO users(id, company_id, login, password_hash, full_name, role) VALUES (?, ?, 'version-admin', 'unused', 'Admin', 'admin')`, adminID, companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for day := 1; day <= 7; day++ {
+		if err := db.Exec(`INSERT INTO company_schedules(company_id, day_of_week, is_working_day, start_time, end_time, timezone)
+			VALUES (?, ?, true, '09:00', '18:00', 'Europe/Moscow')`, companyID, day).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec(`INSERT INTO company_sla_policies(id, company_id, version, frt_limit_minutes_l1, ttr_limit_minutes_l1,
+		art_limit_minutes_l1, frt_limit_minutes_l2, ttr_limit_minutes_l2, art_limit_minutes_l2, is_active)
+		VALUES (?, ?, 1, 15, 120, 10, 5, 60, 5, true)`, originalPolicyID, companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo, err := NewPostgresRepository(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewSettingsService(repo, &verifierStub{}, "test-secret", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := auth.Principal{User: auth.User{ID: adminID, CompanyID: &companyID, Role: auth.RoleAdmin}}
+	name := "After"
+	company, err := service.UpdateCompany(context.Background(), admin, CompanyPatch{Name: &name})
+	if err != nil || company.Name != name {
+		t.Fatalf("company=%+v error=%v", company, err)
+	}
+	before, err := service.GetSchedule(context.Background(), admin)
+	if err != nil || len(before) != 7 || before[0].StartTime == nil || *before[0].StartTime != "09:00" {
+		t.Fatalf("schedule=%+v error=%v", before, err)
+	}
+	start, end := "10:00", "17:00"
+	updated, err := service.UpdateSchedule(context.Background(), admin, []SchedulePatch{{DayOfWeek: 1, IsWorkingDay: true, StartTime: &start, EndTime: &end}})
+	if err != nil || len(updated) != 7 || *updated[0].StartTime != start {
+		t.Fatalf("updated schedule=%+v error=%v", updated, err)
+	}
+	var snapshots []struct {
+		Version  int
+		Schedule string
+	}
+	if err := db.Raw(`SELECT version, schedule::text AS schedule FROM company_schedule_versions WHERE company_id = ? ORDER BY version`, companyID).Scan(&snapshots).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshots) != 2 || !strings.Contains(snapshots[0].Schedule, "09:00") || !strings.Contains(snapshots[1].Schedule, "10:00") {
+		t.Fatalf("schedule snapshots=%+v", snapshots)
+	}
+	policy, err := service.UpdateSLA(context.Background(), admin, SLAPatch{FRTL1: 20, TTRL1: 130})
+	if err != nil || policy.Version != 2 || policy.CreatedAt.IsZero() {
+		t.Fatalf("new SLA=%+v error=%v", policy, err)
+	}
+	var oldActive bool
+	if err := db.Raw(`SELECT is_active FROM company_sla_policies WHERE id = ?`, originalPolicyID).Scan(&oldActive).Error; err != nil {
+		t.Fatal(err)
+	}
+	if oldActive {
+		t.Fatal("old SLA policy is still active")
+	}
+	current, err := service.GetSLA(context.Background(), admin)
+	if err != nil || current.ID != policy.ID || current.FRTL2 != 5 {
+		t.Fatalf("active SLA=%+v error=%v", current, err)
+	}
+}

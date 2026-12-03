@@ -250,7 +250,7 @@ func TestAPIOneSchemaUpgradesWithoutLosingData(t *testing.T) {
 	if err := db.Raw(`SELECT version FROM schema_migrations ORDER BY version`).Scan(&versions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(versions) != "[1 2 3 4 5 6]" {
+	if fmt.Sprint(versions) != "[1 2 3 4 5 6 7]" {
 		t.Fatalf("migration versions=%v", versions)
 	}
 	var authAttemptsTable bool
