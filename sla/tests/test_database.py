@@ -18,6 +18,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import analytics_transaction, company_transaction, create_db_engine
+from event_consumer import consume_deliveries
 from event_processing import process_delivery, process_event_once
 from main import Settings, create_app
 
@@ -417,6 +418,102 @@ def test_process_delivery_does_not_reapply_after_acknowledgement_fails(
             apply_event.assert_awaited_once()
             failing_acknowledge.assert_awaited_once_with()
             retry_acknowledge.assert_awaited_once_with()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+@pytest.fixture
+def consumer_broker_url() -> str:
+    url = os.environ.get("SLA_TEST_AMQP_URL")
+    if not url:
+        pytest.skip("SLA_TEST_AMQP_URL must point to a dedicated RabbitMQ test broker")
+    return url
+
+
+def test_consumer_acknowledges_duplicate_deliveries_without_applying_them_again(
+    migrated_database_dsn: str, consumer_broker_url: str,
+) -> None:
+    aio_pika = pytest.importorskip("aio_pika")
+
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        apply_event = AsyncMock()
+        outcomes = []
+        all_deliveries_processed = asyncio.Event()
+
+        async def dispatch(message) -> None:
+            assert message.body == b"test event"
+            outcomes.append(await process_delivery(
+                engine, event_id, company_id, apply_event, acknowledge=message.ack
+            ))
+            if len(outcomes) == 2:
+                all_deliveries_processed.set()
+
+        try:
+            async with asyncio.timeout(10):
+                async with await aio_pika.connect_robust(consumer_broker_url) as connection:
+                    publish_channel = await connection.channel()
+                    queue = await publish_channel.declare_queue(exclusive=True)
+                    for _ in range(2):
+                        await publish_channel.default_exchange.publish(
+                            aio_pika.Message(b"test event"), routing_key=queue.name
+                        )
+
+                    async with asyncio.TaskGroup() as listeners:
+                        listener = listeners.create_task(
+                            consume_deliveries(connection, queue.name, dispatch, prefetch_count=1)
+                        )
+                        await all_deliveries_processed.wait()
+                        listener.cancel()
+
+                    assert await queue.get(fail=False) is None
+            assert outcomes == [True, False]
+            apply_event.assert_awaited_once()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_consumer_channel_releases_unacknowledged_delivery_after_a_failure(
+    migrated_database_dsn: str, consumer_broker_url: str,
+) -> None:
+    aio_pika = pytest.importorskip("aio_pika")
+
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        failing_handler = AsyncMock(side_effect=ValueError("handler failed"))
+
+        async def dispatch(message) -> None:
+            await process_delivery(
+                engine, event_id, company_id, failing_handler, acknowledge=message.ack
+            )
+
+        try:
+            async with asyncio.timeout(10):
+                async with await aio_pika.connect_robust(consumer_broker_url) as connection:
+                    publish_channel = await connection.channel()
+                    queue = await publish_channel.declare_queue(exclusive=True)
+                    await publish_channel.default_exchange.publish(
+                        aio_pika.Message(b"test failure"), routing_key=queue.name
+                    )
+
+                    with pytest.raises(ValueError, match="handler failed"):
+                        await consume_deliveries(connection, queue.name, dispatch)
+
+                    message = await queue.get(timeout=5)
+                    assert message.redelivered
+                    assert message.body == b"test failure"
+                    apply_event = AsyncMock()
+                    assert await process_delivery(
+                        engine, event_id, company_id, apply_event, acknowledge=message.ack
+                    ) is True
+                    apply_event.assert_awaited_once()
+                    assert await queue.get(fail=False) is None
         finally:
             await engine.dispose()
 
