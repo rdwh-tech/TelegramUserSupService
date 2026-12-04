@@ -7,6 +7,16 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from sla_math import SLAResult
 
 
+async def recalculate_ticket_metrics(
+    connection: AsyncConnection,
+    *,
+    company_id: UUID,
+    ticket_id: UUID,
+    calculated_at: datetime,
+) -> SLAResult | None:
+    raise NotImplementedError
+
+
 async def store_ticket_metrics(
     connection: AsyncConnection,
     *,

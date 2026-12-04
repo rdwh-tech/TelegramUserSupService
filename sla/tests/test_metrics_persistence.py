@@ -1,15 +1,19 @@
 import asyncio
+import json
 import os
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import text
 
 from database import company_transaction, create_db_engine
-from metrics_persistence import store_ticket_metrics
-from sla_math import SLAResult, calculate_sla
+from metrics_persistence import recalculate_ticket_metrics, store_ticket_metrics
+from sla_math import SLAResult, SLAStatus, calculate_sla
 from working_hours import WorkingSchedule
 
 
@@ -137,6 +141,93 @@ def test_metrics_write_rolls_back_with_the_callers_transaction(metrics_database_
             async with company_transaction(engine, COMPANY) as connection:
                 row = await connection.execute(STORED_METRICS, {"ticket_id": TICKET_FOR_ROLLBACK})
                 assert row.one_or_none() is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+@pytest.fixture
+def metrics_state_dsn(metrics_database_dsn: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setenv("SLA_DB_DSN", metrics_database_dsn)
+    command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
+    return metrics_database_dsn
+
+
+@pytest.mark.parametrize(
+    ("ticket_number", "escalated", "closed", "expected_status", "frt_deadline", "ttr_deadline"),
+    [
+        (4, False, False, SLAStatus.WARNING, 10, 60),
+        (5, False, True, SLAStatus.BREACHED, 10, 60),
+        (6, True, False, SLAStatus.BREACHED, 15, 20),
+    ],
+)
+def test_recalculates_metrics_using_persisted_schedule_policy_and_cycle(
+    metrics_state_dsn: str, ticket_number: int, escalated: bool, closed: bool,
+    expected_status: SLAStatus, frt_deadline: int, ttr_deadline: int,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(metrics_state_dsn)
+        ticket = UUID(f"10000000-0000-0000-0000-{ticket_number:012d}")
+        now = STARTED_AT + timedelta(minutes=75 if closed else 50)
+        escalation_time = STARTED_AT + timedelta(minutes=10) if escalated else None
+        response_minutes = 13 if escalated else (11 if closed else 7)
+        try:
+            async with company_transaction(engine, COMPANY) as connection:
+                await connection.execute(text("""
+                    INSERT INTO analytics.ticket_state (
+                        ticket_id, company_id, status, escalation_level, cycle_started_at,
+                        escalated_at, first_response_at, closed_at, policy, schedule, last_status_event_at
+                    ) VALUES (
+                        :ticket_id, :company_id, :status, :level, :started_at, :escalated_at,
+                        :first_response_at, :closed_at, CAST(:policy AS jsonb), CAST(:schedule AS jsonb),
+                        :started_at
+                    )
+                """), {
+                    "ticket_id": ticket, "company_id": COMPANY, "status": "closed" if closed else "new",
+                    "level": "l2" if escalated else "l1", "started_at": STARTED_AT,
+                    "escalated_at": escalation_time, "closed_at": now if closed else None,
+                    "first_response_at": STARTED_AT + timedelta(minutes=response_minutes),
+                    "policy": json.dumps({
+                        "l1": {"frt_limit_minutes": 10, "ttr_limit_minutes": 60},
+                        "l2": {"frt_limit_minutes": 5, "ttr_limit_minutes": 20},
+                    }),
+                    "schedule": json.dumps({
+                        "timezone": "UTC", "days": [
+                            {"day_of_week": 4, "is_working_day": True,
+                             "start_time": "09:00", "end_time": "17:00"},
+                        ],
+                    }),
+                })
+                result = await recalculate_ticket_metrics(
+                    connection, company_id=COMPANY, ticket_id=ticket, calculated_at=now
+                )
+                assert result is not None
+                assert result.status == expected_status
+
+            async with company_transaction(engine, COMPANY) as connection:
+                row = await connection.execute(STORED_METRICS, {"ticket_id": ticket})
+                assert row.one() == (
+                    STARTED_AT + timedelta(minutes=frt_deadline),
+                    STARTED_AT + timedelta(minutes=ttr_deadline),
+                    Decimal(response_minutes - (10 if escalated else 0)),
+                    Decimal(75) if closed else None,
+                    closed, escalated or closed, escalated or closed, expected_status.value, now,
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_missing_ticket_state_does_not_create_metrics(metrics_state_dsn: str) -> None:
+    async def check() -> None:
+        engine = create_db_engine(metrics_state_dsn)
+        try:
+            async with company_transaction(engine, COMPANY) as connection:
+                assert await recalculate_ticket_metrics(
+                    connection, company_id=COMPANY, ticket_id=uuid4(), calculated_at=STARTED_AT
+                ) is None
         finally:
             await engine.dispose()
 
