@@ -23,6 +23,7 @@ from event_publisher import (
     persist_and_publish_sla_events,
     publish_pending_sla_event,
     publish_sla_event,
+    run_sla_outbox,
 )
 from sla_math import SLAResult, SLAStatus, TimerResult
 
@@ -398,3 +399,35 @@ def test_outbox_second_worker_skips_an_event_being_published(
             await engine.dispose()
 
     asyncio.run(check())
+
+
+def test_outbox_worker_continues_other_companies_and_retries_on_next_poll(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first_company, second_company = uuid4(), uuid4()
+    calls: list[UUID] = []
+    second_poll = asyncio.Event()
+
+    async def publish_next(_engine, _broker, *, company_id: UUID) -> bool:
+        calls.append(company_id)
+        if calls == [first_company]:
+            raise ConnectionError("broker unavailable")
+        if calls == [first_company, second_company, first_company]:
+            second_poll.set()
+        return False
+
+    monkeypatch.setattr(event_publisher, "publish_pending_sla_event", publish_next)
+    list_companies = AsyncMock(return_value=[first_company, second_company])
+
+    async def check() -> None:
+        async with asyncio.timeout(3):
+            async with asyncio.TaskGroup() as tasks:
+                worker = tasks.create_task(
+                    run_sla_outbox(Mock(), Mock(), list_companies, poll_interval=0.01)
+                )
+                await second_poll.wait()
+                worker.cancel()
+
+    asyncio.run(check())
+
+    assert calls[:3] == [first_company, second_company, first_company]

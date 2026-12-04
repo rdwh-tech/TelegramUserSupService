@@ -184,6 +184,17 @@ async def publish_pending_sla_event(
     return True
 
 
+async def run_sla_outbox(
+    engine: AsyncEngine,
+    connection: AbstractConnection,
+    list_companies: Callable[[], Awaitable[Sequence[UUID]]],
+    *,
+    poll_interval: float = 1.0,
+    batch_size: int = 20,
+) -> None:
+    raise NotImplementedError
+
+
 def _build_event(
     event_type: str,
     *,
