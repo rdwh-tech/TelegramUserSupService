@@ -17,3 +17,37 @@ GRANT SELECT ON sla_test.schedules TO analytics_svc;
 ALTER TABLE sla_test.schedules ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON sla_test.schedules
     USING (company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid);
+
+-- Minimal backend tables for SLA metrics, with the same constraints and restricted access.
+CREATE TYPE public.sla_status AS ENUM ('ok', 'warning', 'breached', 'paused');
+CREATE TABLE public.tickets (id uuid PRIMARY KEY, company_id uuid NOT NULL);
+INSERT INTO public.tickets VALUES
+    ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001'),
+    ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001'),
+    ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001'),
+    ('10000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001'),
+    ('10000000-0000-0000-0000-000000000005', '00000000-0000-0000-0000-000000000001'),
+    ('10000000-0000-0000-0000-000000000006', '00000000-0000-0000-0000-000000000001');
+CREATE TABLE public.ticket_sla_metrics (
+    ticket_id uuid PRIMARY KEY REFERENCES public.tickets(id),
+    frt_deadline timestamptz NOT NULL,
+    ttr_deadline timestamptz NOT NULL,
+    actual_frt_minutes numeric(10, 2),
+    actual_ttr_minutes numeric(10, 2),
+    is_frt_breached boolean NOT NULL DEFAULT false,
+    is_ttr_breached boolean NOT NULL DEFAULT false,
+    is_sla_violated boolean NOT NULL DEFAULT false,
+    sla_status public.sla_status NOT NULL,
+    calculated_at timestamptz
+);
+GRANT SELECT (id, company_id) ON public.tickets TO analytics_svc;
+GRANT SELECT, INSERT, UPDATE ON public.ticket_sla_metrics TO analytics_svc;
+
+ALTER TABLE public.tickets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ticket_sla_metrics ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON public.tickets
+    USING (company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid);
+CREATE POLICY tenant_isolation ON public.ticket_sla_metrics USING (EXISTS (
+    SELECT 1 FROM public.tickets t WHERE t.id = ticket_sla_metrics.ticket_id
+      AND t.company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid
+));
