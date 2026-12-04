@@ -21,6 +21,7 @@ from event_publisher import (
     build_metrics_updated,
     build_sla_breached,
     persist_and_publish_sla_events,
+    publish_pending_sla_event,
     publish_sla_event,
 )
 from sla_math import SLAResult, SLAStatus, TimerResult
@@ -270,6 +271,129 @@ def test_publish_failure_is_reported_without_rolling_back_committed_data(
                 assert await database.scalar(text("""
                     SELECT event_id FROM analytics.processed_events WHERE event_id = :event_id
                 """), {"event_id": outgoing.event_id}) == outgoing.event_id
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_outbox_retries_a_failed_publication_with_the_original_event_id(
+    publish_database_dsn: str, publisher_broker_url: str, metrics_example: dict,
+) -> None:
+    aio_pika = pytest.importorskip("aio_pika")
+    identifiers = {**event_ids(metrics_example), "event_id": uuid4(), "company_id": uuid4()}
+    outgoing = build_metrics_updated(
+        **identifiers, result=example_metrics(metrics_example),
+        calculated_at=datetime.fromisoformat(metrics_example["occurred_at"]),
+    )
+    assert outgoing is not None
+    company_id = identifiers["company_id"]
+
+    async def prepare(_database: AsyncConnection) -> list[OutgoingSLAEvent]:
+        return [outgoing]
+
+    async def check() -> None:
+        engine = create_db_engine(publish_database_dsn)
+        try:
+            async with asyncio.timeout(10):
+                async with await aio_pika.connect_robust(publisher_broker_url) as broker:
+                    async with broker.channel() as channel:
+                        exchange = await channel.declare_exchange("support.events", "topic", durable=True)
+                        with pytest.raises(aio_pika.exceptions.DeliveryError):
+                            await persist_and_publish_sla_events(
+                                engine, broker, company_id=company_id, prepare=prepare
+                            )
+
+                        queue = await channel.declare_queue(exclusive=True)
+                        await queue.bind(exchange, routing_key="api.sla.metrics_updated")
+                        assert not await publish_pending_sla_event(engine, broker, company_id=company_id)
+                        assert not await publish_pending_sla_event(
+                            engine, broker, company_id=uuid4(), event_id=outgoing.event_id
+                        )
+
+                        async with company_transaction(engine, company_id) as database:
+                            pending = await database.execute(text("""
+                                SELECT attempt_count, published_at FROM analytics.sla_outbox
+                                WHERE event_id = :event_id
+                            """), {"event_id": outgoing.event_id})
+                            assert pending.one() == (1, None)
+                            await database.execute(text("""
+                                UPDATE analytics.sla_outbox SET available_at = CURRENT_TIMESTAMP
+                                WHERE event_id = :event_id
+                            """), {"event_id": outgoing.event_id})
+
+                        assert await publish_pending_sla_event(engine, broker, company_id=company_id)
+                        delivered = await queue.get(timeout=5)
+                        assert delivered.message_id == str(outgoing.event_id)
+                        assert delivered.body == outgoing.body
+                        await delivered.ack()
+                        assert not await publish_pending_sla_event(engine, broker, company_id=company_id)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_outbox_keeps_only_one_notification_for_a_repeated_event(
+    publish_database_dsn: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    publish = AsyncMock()
+    monkeypatch.setattr(event_publisher, "publish_sla_event", publish)
+    outgoing = OutgoingSLAEvent(uuid4(), uuid4(), "sla.metrics_updated", b"{}")
+    company_id = uuid4()
+
+    async def prepare(_database: AsyncConnection) -> list[OutgoingSLAEvent]:
+        return [outgoing]
+
+    async def check() -> None:
+        engine = create_db_engine(publish_database_dsn)
+        broker = Mock()
+        try:
+            for _ in range(2):
+                await persist_and_publish_sla_events(
+                    engine, broker, company_id=company_id, prepare=prepare
+                )
+            assert not await publish_pending_sla_event(engine, broker, company_id=company_id)
+            publish.assert_awaited_once_with(broker, outgoing)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_outbox_second_worker_skips_an_event_being_published(
+    publish_database_dsn: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    company_id = uuid4()
+    outgoing = OutgoingSLAEvent(uuid4(), uuid4(), "sla.metrics_updated", b"{}")
+
+    async def prepare(_database: AsyncConnection) -> list[OutgoingSLAEvent]:
+        return [outgoing]
+
+    async def check() -> None:
+        engine = create_db_engine(publish_database_dsn)
+        broker = Mock()
+        publishing = asyncio.Event()
+        unblock = asyncio.Event()
+
+        async def hold(_connection, _event) -> None:
+            publishing.set()
+            await unblock.wait()
+
+        publish = AsyncMock(side_effect=hold)
+        monkeypatch.setattr(event_publisher, "publish_sla_event", publish)
+        try:
+            async with asyncio.timeout(5):
+                async with asyncio.TaskGroup() as workers:
+                    workers.create_task(persist_and_publish_sla_events(
+                        engine, broker, company_id=company_id, prepare=prepare
+                    ))
+                    try:
+                        await publishing.wait()
+                        assert not await publish_pending_sla_event(engine, broker, company_id=company_id)
+                    finally:
+                        unblock.set()
+            publish.assert_awaited_once_with(broker, outgoing)
         finally:
             await engine.dispose()
 

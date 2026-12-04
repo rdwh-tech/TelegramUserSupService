@@ -118,6 +118,16 @@ async def persist_and_publish_sla_events(
         await publish_sla_event(connection, event)
 
 
+async def publish_pending_sla_event(
+    engine: AsyncEngine,
+    connection: AbstractConnection,
+    *,
+    company_id: UUID,
+    event_id: UUID | None = None,
+) -> bool:
+    raise NotImplementedError
+
+
 def _build_event(
     event_type: str,
     *,
