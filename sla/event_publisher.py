@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from database import company_transaction
 from sla_math import SLAResult
 
 if TYPE_CHECKING:
@@ -109,7 +110,12 @@ async def persist_and_publish_sla_events(
     company_id: UUID,
     prepare: Callable[[AsyncConnection], Awaitable[Sequence[OutgoingSLAEvent]]],
 ) -> None:
-    raise NotImplementedError
+    """Commit a company-scoped change before publishing the events it prepared."""
+    async with company_transaction(engine, company_id) as database:
+        events = await prepare(database)
+
+    for event in events:
+        await publish_sla_event(connection, event)
 
 
 def _build_event(
