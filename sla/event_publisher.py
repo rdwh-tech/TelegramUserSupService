@@ -198,15 +198,21 @@ async def run_sla_outbox(
     stop_requested: asyncio.Event | None = None,
 ) -> None:
     """Retry due notifications in bounded batches until the application stops the worker."""
-    while True:
+    stop = stop_requested if stop_requested is not None else asyncio.Event()
+    while not stop.is_set():
         for company_id in await list_companies():
             try:
                 for _ in range(batch_size):
+                    if stop.is_set():
+                        return
                     if not await publish_pending_sla_event(engine, connection, company_id=company_id):
                         break
             except Exception as error:
                 logger.warning("SLA outbox processing failed for company %s (%s)", company_id, type(error).__name__)
-        await asyncio.sleep(poll_interval)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=poll_interval)
+        except TimeoutError:
+            continue
 
 
 @asynccontextmanager
@@ -218,8 +224,19 @@ async def running_sla_outbox(
     poll_interval: float = 1.0,
     shutdown_timeout: float = 10.0,
 ) -> AsyncIterator[None]:
-    raise NotImplementedError
-    yield
+    """Run the worker alongside the application and allow its current publish to finish."""
+    stop = asyncio.Event()
+    async with asyncio.TaskGroup() as workers:
+        worker = workers.create_task(run_sla_outbox(
+            engine, connection, list_companies, poll_interval=poll_interval, stop_requested=stop
+        ))
+        try:
+            yield
+        finally:
+            stop.set()
+            _, pending = await asyncio.wait({worker}, timeout=shutdown_timeout)
+            if pending:
+                worker.cancel()
 
 
 def _build_event(
