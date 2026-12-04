@@ -8,6 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from database import company_transaction
@@ -110,12 +111,30 @@ async def persist_and_publish_sla_events(
     company_id: UUID,
     prepare: Callable[[AsyncConnection], Awaitable[Sequence[OutgoingSLAEvent]]],
 ) -> None:
-    """Commit a company-scoped change before publishing the events it prepared."""
+    """Commit the change and its notifications together, then attempt delivery."""
     async with company_transaction(engine, company_id) as database:
         events = await prepare(database)
+        if events:
+            await database.execute(text("""
+                INSERT INTO analytics.sla_outbox (
+                    company_id, event_id, correlation_id, event_type, body
+                ) VALUES (
+                    :company_id, :event_id, :correlation_id, :event_type, :body
+                )
+                ON CONFLICT (company_id, event_id) DO NOTHING
+            """), [
+                {
+                    "company_id": company_id,
+                    "event_id": event.event_id,
+                    "correlation_id": event.correlation_id,
+                    "event_type": event.event_type,
+                    "body": event.body,
+                }
+                for event in events
+            ])
 
     for event in events:
-        await publish_sla_event(connection, event)
+        await publish_pending_sla_event(engine, connection, company_id=company_id, event_id=event.event_id)
 
 
 async def publish_pending_sla_event(
@@ -125,7 +144,44 @@ async def publish_pending_sla_event(
     company_id: UUID,
     event_id: UUID | None = None,
 ) -> bool:
-    raise NotImplementedError
+    """Attempt one due notification in this company, through the normal publisher."""
+    publish_error = None
+    async with company_transaction(engine, company_id) as database:
+        pending = await database.execute(text("""
+            SELECT event_id, correlation_id, event_type, body
+            FROM analytics.sla_outbox
+            WHERE company_id = :company_id
+              AND event_id = COALESCE(CAST(:event_id AS uuid), event_id)
+              AND published_at IS NULL AND available_at <= CURRENT_TIMESTAMP
+            ORDER BY available_at, event_id
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED
+        """), {"company_id": company_id, "event_id": event_id})
+        row = pending.mappings().one_or_none()
+        if row is None:
+            return False
+
+        event = OutgoingSLAEvent(row["event_id"], row["correlation_id"], row["event_type"], row["body"])
+        identifiers = {"company_id": company_id, "event_id": event.event_id}
+        try:
+            await publish_sla_event(connection, event)
+        except Exception as error:
+            publish_error = error
+            await database.execute(text("""
+                UPDATE analytics.sla_outbox
+                SET attempt_count = attempt_count + 1,
+                    available_at = clock_timestamp() + INTERVAL '5 seconds'
+                WHERE company_id = :company_id AND event_id = :event_id
+            """), identifiers)
+        else:
+            await database.execute(text("""
+                UPDATE analytics.sla_outbox SET published_at = clock_timestamp()
+                WHERE company_id = :company_id AND event_id = :event_id
+            """), identifiers)
+
+    if publish_error is not None:
+        raise publish_error
+    return True
 
 
 def _build_event(
