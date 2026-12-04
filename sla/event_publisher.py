@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from sla_math import SLAResult
 
@@ -97,6 +100,16 @@ async def publish_sla_event(connection: AbstractConnection, event: OutgoingSLAEv
     async with connection.channel(publisher_confirms=True, on_return_raises=True) as channel:
         exchange = await channel.get_exchange(SLA_EXCHANGE, ensure=False)
         await exchange.publish(message, routing_key=f"api.{event.event_type}", mandatory=True, timeout=5)
+
+
+async def persist_and_publish_sla_events(
+    engine: AsyncEngine,
+    connection: AbstractConnection,
+    *,
+    company_id: UUID,
+    prepare: Callable[[AsyncConnection], Awaitable[Sequence[OutgoingSLAEvent]]],
+) -> None:
+    raise NotImplementedError
 
 
 def _build_event(

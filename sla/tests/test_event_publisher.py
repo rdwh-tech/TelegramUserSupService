@@ -4,14 +4,23 @@ import os
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
-from uuid import UUID
+from unittest.mock import AsyncMock, Mock
+from uuid import UUID, uuid4
 
 import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncConnection
 
+import event_publisher
+from database import company_transaction, create_db_engine
 from event_publisher import (
     OutgoingSLAEvent,
     build_metrics_updated,
     build_sla_breached,
+    persist_and_publish_sla_events,
     publish_sla_event,
 )
 from sla_math import SLAResult, SLAStatus, TimerResult
@@ -149,3 +158,119 @@ def test_event_rejects_a_naive_timestamp(metrics_example: dict) -> None:
             **event_ids(metrics_example), result=example_metrics(metrics_example),
             calculated_at=datetime(2026, 12, 4, 10, tzinfo=UTC).replace(tzinfo=None),
         )
+
+
+@pytest.fixture
+def publish_database_dsn(monkeypatch: pytest.MonkeyPatch) -> str:
+    dsn = os.environ.get("SLA_TEST_DB_DSN")
+    if not dsn:
+        pytest.skip("SLA_TEST_DB_DSN must point to a PostgreSQL test login")
+    monkeypatch.setenv("SLA_DB_DSN", dsn)
+    command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
+    return dsn
+
+
+def test_sla_event_is_published_after_database_commit(
+    publish_database_dsn: str, publisher_broker_url: str,
+    metrics_example: dict, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    aio_pika = pytest.importorskip("aio_pika")
+    parameters = {**event_ids(metrics_example), "event_id": uuid4()}
+    outgoing = build_metrics_updated(
+        **parameters, result=example_metrics(metrics_example),
+        calculated_at=datetime.fromisoformat(metrics_example["occurred_at"]),
+    )
+    assert outgoing is not None
+    company_id = parameters["company_id"]
+
+    async def check() -> None:
+        engine = create_db_engine(publish_database_dsn)
+        try:
+            async with asyncio.timeout(10):
+                async with await aio_pika.connect_robust(publisher_broker_url) as broker:
+                    async with broker.channel() as channel:
+                        exchange = await channel.declare_exchange("support.events", "topic", durable=True)
+                        queue = await channel.declare_queue(exclusive=True)
+                        await queue.bind(exchange, routing_key="api.sla.metrics_updated")
+
+                        async def prepare(database: AsyncConnection) -> list[OutgoingSLAEvent]:
+                            await database.execute(text("""
+                                INSERT INTO analytics.processed_events (event_id) VALUES (:event_id)
+                            """), {"event_id": outgoing.event_id})
+                            return [outgoing]
+
+                        async def check_commit_then_publish(connection, event) -> None:
+                            async with company_transaction(engine, company_id) as database:
+                                assert await database.scalar(text("""
+                                    SELECT event_id FROM analytics.processed_events WHERE event_id = :event_id
+                                """), {"event_id": outgoing.event_id}) == outgoing.event_id
+                            await publish_sla_event(connection, event)
+
+                        monkeypatch.setattr(event_publisher, "publish_sla_event", check_commit_then_publish)
+                        await persist_and_publish_sla_events(
+                            engine, broker, company_id=company_id, prepare=prepare
+                        )
+                        message = await queue.get(timeout=5)
+                        assert message.message_id == str(outgoing.event_id)
+                        await message.ack()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_database_commit_failure_does_not_publish(publish_database_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    publish = AsyncMock()
+    monkeypatch.setattr(event_publisher, "publish_sla_event", publish)
+    outgoing = OutgoingSLAEvent(uuid4(), uuid4(), "sla.metrics_updated", b"{}")
+
+    async def prepare(database: AsyncConnection) -> list[OutgoingSLAEvent]:
+        await database.execute(text("""
+            CREATE TEMP TABLE check_commit (id integer UNIQUE DEFERRABLE INITIALLY DEFERRED)
+        """))
+        await database.execute(text("INSERT INTO check_commit (id) VALUES (1), (1)"))
+        return [outgoing]
+
+    async def check() -> None:
+        engine = create_db_engine(publish_database_dsn)
+        try:
+            with pytest.raises(IntegrityError):
+                await persist_and_publish_sla_events(engine, Mock(), company_id=uuid4(), prepare=prepare)
+            publish.assert_not_called()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_publish_failure_is_reported_without_rolling_back_committed_data(
+    publish_database_dsn: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    publish = AsyncMock(side_effect=ConnectionError("broker unavailable"))
+    monkeypatch.setattr(event_publisher, "publish_sla_event", publish)
+    outgoing = OutgoingSLAEvent(uuid4(), uuid4(), "sla.metrics_updated", b"{}")
+    company_id = uuid4()
+
+    async def prepare(database: AsyncConnection) -> list[OutgoingSLAEvent]:
+        await database.execute(text("""
+            INSERT INTO analytics.processed_events (event_id) VALUES (:event_id)
+        """), {"event_id": outgoing.event_id})
+        return [outgoing]
+
+    async def check() -> None:
+        engine = create_db_engine(publish_database_dsn)
+        broker = Mock()
+        try:
+            with pytest.raises(ConnectionError, match="broker unavailable"):
+                await persist_and_publish_sla_events(
+                    engine, broker, company_id=company_id, prepare=prepare
+                )
+            publish.assert_awaited_once_with(broker, outgoing)
+            async with company_transaction(engine, company_id) as database:
+                assert await database.scalar(text("""
+                    SELECT event_id FROM analytics.processed_events WHERE event_id = :event_id
+                """), {"event_id": outgoing.event_id}) == outgoing.event_id
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
