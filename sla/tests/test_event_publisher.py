@@ -24,6 +24,7 @@ from event_publisher import (
     publish_pending_sla_event,
     publish_sla_event,
     run_sla_outbox,
+    running_sla_outbox,
 )
 from sla_math import SLAResult, SLAStatus, TimerResult
 
@@ -431,3 +432,79 @@ def test_outbox_worker_continues_other_companies_and_retries_on_next_poll(
     asyncio.run(check())
 
     assert calls[:3] == [first_company, second_company, first_company]
+
+
+def test_outbox_lifecycle_stops_while_waiting_for_the_next_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def check() -> None:
+        company = uuid4()
+        polled = asyncio.Event()
+        publish = AsyncMock()
+
+        async def nothing_due(_engine, _broker, *, company_id: UUID) -> bool:
+            await publish(company_id)
+            polled.set()
+            return False
+
+        monkeypatch.setattr(event_publisher, "publish_pending_sla_event", nothing_due)
+        async with asyncio.timeout(2):
+            async with running_sla_outbox(Mock(), Mock(), AsyncMock(return_value=[company]), poll_interval=60):
+                await polled.wait()
+
+        publish.assert_awaited_once_with(company)
+
+    asyncio.run(check())
+
+
+def test_outbox_lifecycle_finishes_in_progress_publish_on_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def check() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+        completed = asyncio.Event()
+        publish = AsyncMock()
+
+        async def wait_for_broker(_engine, _broker, *, company_id: UUID) -> bool:
+            await publish(company_id)
+            started.set()
+            await release.wait()
+            completed.set()
+            return True
+
+        async def finish_publish() -> None:
+            release.set()
+
+        monkeypatch.setattr(event_publisher, "publish_pending_sla_event", wait_for_broker)
+        company = uuid4()
+        async with asyncio.timeout(2):
+            async with running_sla_outbox(Mock(), Mock(), AsyncMock(return_value=[company])):
+                await started.wait()
+                finisher = asyncio.create_task(finish_publish())
+            await finisher
+
+        assert completed.is_set()
+        publish.assert_awaited_once_with(company)
+
+    asyncio.run(check())
+
+
+def test_outbox_lifecycle_cancels_worker_after_shutdown_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def check() -> None:
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def stalled_publish(_engine, _broker, *, company_id: UUID) -> bool:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        monkeypatch.setattr(event_publisher, "publish_pending_sla_event", stalled_publish)
+        async with asyncio.timeout(2):
+            async with running_sla_outbox(
+                Mock(), Mock(), AsyncMock(return_value=[uuid4()]), shutdown_timeout=0.01,
+            ):
+                await started.wait()
+
+        assert cancelled.is_set()
+
+    asyncio.run(check())

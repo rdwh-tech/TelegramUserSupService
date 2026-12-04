@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -194,6 +195,7 @@ async def run_sla_outbox(
     *,
     poll_interval: float = 1.0,
     batch_size: int = 20,
+    stop_requested: asyncio.Event | None = None,
 ) -> None:
     """Retry due notifications in bounded batches until the application stops the worker."""
     while True:
@@ -205,6 +207,19 @@ async def run_sla_outbox(
             except Exception as error:
                 logger.warning("SLA outbox processing failed for company %s (%s)", company_id, type(error).__name__)
         await asyncio.sleep(poll_interval)
+
+
+@asynccontextmanager
+async def running_sla_outbox(
+    engine: AsyncEngine,
+    connection: AbstractConnection,
+    list_companies: Callable[[], Awaitable[Sequence[UUID]]],
+    *,
+    poll_interval: float = 1.0,
+    shutdown_timeout: float = 10.0,
+) -> AsyncIterator[None]:
+    raise NotImplementedError
+    yield
 
 
 def _build_event(
