@@ -1,10 +1,11 @@
-from datetime import datetime
+from datetime import datetime, time
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from sla_math import SLAResult
+from sla_math import SLAResult, calculate_sla
+from working_hours import WorkingSchedule
 
 
 async def recalculate_ticket_metrics(
@@ -14,7 +15,46 @@ async def recalculate_ticket_metrics(
     ticket_id: UUID,
     calculated_at: datetime,
 ) -> SLAResult | None:
-    raise NotImplementedError
+    """Recalculate and store metrics for a ticket whose schedule yields both deadlines."""
+    identifiers = {"company_id": company_id, "ticket_id": ticket_id}
+    state = await connection.execute(text("""
+        SELECT cycle_started_at, escalated_at, first_response_at, closed_at,
+               escalation_level, policy, schedule
+        FROM analytics.ticket_state
+        WHERE company_id = :company_id AND ticket_id = :ticket_id
+        FOR UPDATE
+    """), identifiers)
+    ticket = state.mappings().one_or_none()
+    if ticket is None:
+        return None
+
+    snapshot = ticket["schedule"]
+    schedule = WorkingSchedule(
+        timezone=snapshot["timezone"],
+        shifts={
+            day["day_of_week"]: (time.fromisoformat(day["start_time"]), time.fromisoformat(day["end_time"]))
+            for day in snapshot["days"]
+            if day["is_working_day"]
+        },
+    )
+    level = ticket["escalation_level"]
+    limits = ticket["policy"][level]
+    started_at = ticket["cycle_started_at"]
+    frt_started_at = ticket["escalated_at"] if level == "l2" and ticket["escalated_at"] else started_at
+    result = calculate_sla(
+        schedule,
+        now=calculated_at,
+        frt_started_at=frt_started_at,
+        ttr_started_at=started_at,
+        frt_limit_minutes=limits["frt_limit_minutes"],
+        ttr_limit_minutes=limits["ttr_limit_minutes"],
+        first_response_at=ticket["first_response_at"],
+        closed_at=ticket["closed_at"],
+    )
+    stored = await store_ticket_metrics(
+        connection, **identifiers, result=result, calculated_at=calculated_at
+    )
+    return result if stored else None
 
 
 async def store_ticket_metrics(
