@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
@@ -9,6 +11,9 @@ from sla_math import SLAResult
 
 if TYPE_CHECKING:
     from aio_pika.abc import AbstractConnection
+
+
+SLA_EXCHANGE = "support.events"
 
 
 @dataclass(frozen=True)
@@ -30,7 +35,22 @@ def build_metrics_updated(
     previous: SLAResult | None = None,
     ticket_just_closed: bool = False,
 ) -> OutgoingSLAEvent | None:
-    raise NotImplementedError
+    fields = _metrics_fields(result)
+    if previous is not None and not ticket_just_closed and fields == _metrics_fields(previous):
+        return None
+
+    return _build_event(
+        "sla.metrics_updated",
+        event_id=event_id,
+        company_id=company_id,
+        correlation_id=correlation_id,
+        occurred_at=calculated_at,
+        payload={
+            "ticket_id": str(ticket_id),
+            **fields,
+            "calculated_at": _timestamp(calculated_at),
+        },
+    )
 
 
 def build_sla_breached(
@@ -45,8 +65,83 @@ def build_sla_breached(
     assigned_operator_id: UUID | None,
     escalation_level: Literal["l1", "l2"],
 ) -> OutgoingSLAEvent:
-    raise NotImplementedError
+    return _build_event(
+        "sla.breached",
+        event_id=event_id,
+        company_id=company_id,
+        correlation_id=correlation_id,
+        occurred_at=breached_at,
+        payload={
+            "ticket_id": str(ticket_id),
+            "metric": metric,
+            "deadline_at": _timestamp(deadline_at),
+            "breached_at": _timestamp(breached_at),
+            "assigned_operator_id": str(assigned_operator_id) if assigned_operator_id else None,
+            "escalation_level": escalation_level,
+        },
+    )
 
 
 async def publish_sla_event(connection: AbstractConnection, event: OutgoingSLAEvent) -> None:
-    raise NotImplementedError
+    """Wait for RabbitMQ to confirm publication to a bound queue."""
+    from aio_pika import DeliveryMode, Message
+
+    message = Message(
+        event.body,
+        content_type="application/json",
+        delivery_mode=DeliveryMode.PERSISTENT,
+        message_id=str(event.event_id),
+        correlation_id=str(event.correlation_id),
+        type=event.event_type,
+    )
+    async with connection.channel(publisher_confirms=True, on_return_raises=True) as channel:
+        exchange = await channel.get_exchange(SLA_EXCHANGE, ensure=False)
+        await exchange.publish(message, routing_key=f"api.{event.event_type}", mandatory=True, timeout=5)
+
+
+def _build_event(
+    event_type: str,
+    *,
+    event_id: UUID,
+    company_id: UUID,
+    correlation_id: UUID,
+    occurred_at: datetime,
+    payload: dict[str, object],
+) -> OutgoingSLAEvent:
+    envelope = {
+        "event_id": str(event_id),
+        "event_type": event_type,
+        "schema_version": 1,
+        "occurred_at": _timestamp(occurred_at),
+        "company_id": str(company_id),
+        "correlation_id": str(correlation_id),
+        "payload": payload,
+    }
+    return OutgoingSLAEvent(
+        event_id, correlation_id, event_type, json.dumps(envelope, allow_nan=False).encode("utf-8")
+    )
+
+
+def _metrics_fields(result: SLAResult) -> dict[str, object]:
+    return {
+        "frt_deadline": _timestamp(result.frt.deadline) if result.frt.deadline is not None else None,
+        "ttr_deadline": _timestamp(result.ttr.deadline) if result.ttr.deadline is not None else None,
+        "actual_frt_minutes": _round_minutes(result.frt.actual_minutes),
+        "actual_ttr_minutes": _round_minutes(result.ttr.actual_minutes),
+        "is_frt_breached": result.frt.breached,
+        "is_ttr_breached": result.ttr.breached,
+        "is_sla_violated": result.is_sla_violated,
+        "sla_status": result.status.value,
+    }
+
+
+def _round_minutes(minutes: float | None) -> float | None:
+    if minutes is None:
+        return None
+    return float(Decimal(str(minutes)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _timestamp(value: datetime) -> str:
+    if value.utcoffset() is None:
+        raise ValueError("event timestamps must include a timezone")
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
