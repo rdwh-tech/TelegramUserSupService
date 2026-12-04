@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,6 +21,7 @@ if TYPE_CHECKING:
 
 
 SLA_EXCHANGE = "support.events"
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -192,7 +195,16 @@ async def run_sla_outbox(
     poll_interval: float = 1.0,
     batch_size: int = 20,
 ) -> None:
-    raise NotImplementedError
+    """Retry due notifications in bounded batches until the application stops the worker."""
+    while True:
+        for company_id in await list_companies():
+            try:
+                for _ in range(batch_size):
+                    if not await publish_pending_sla_event(engine, connection, company_id=company_id):
+                        break
+            except Exception as error:
+                logger.warning("SLA outbox processing failed for company %s (%s)", company_id, type(error).__name__)
+        await asyncio.sleep(poll_interval)
 
 
 def _build_event(
