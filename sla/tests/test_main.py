@@ -1,5 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from main import Settings, create_app
 
@@ -24,6 +25,7 @@ def test_reads_settings_from_environment(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("SLA_HOST", "127.0.0.1")
     monkeypatch.setenv("SLA_PORT", "8081")
     monkeypatch.setenv("SLA_DB_DSN", "postgresql://sla@localhost/support")
+    monkeypatch.setenv("SLA_AMQP_URL", "amqp://analytics@localhost/")
 
     settings = Settings()
 
@@ -31,3 +33,12 @@ def test_reads_settings_from_environment(monkeypatch: pytest.MonkeyPatch) -> Non
     assert settings.port == 8081
     assert settings.db_dsn is not None
     assert settings.db_dsn.get_secret_value() == "postgresql://sla@localhost/support"
+    assert settings.amqp_url is not None
+    assert settings.amqp_url.get_secret_value() == "amqp://analytics@localhost/"
+
+
+def test_invalid_broker_url_fails_application_startup() -> None:
+    settings = Settings(db_dsn=None, amqp_url=SecretStr("http://rabbitmq:5672/"))
+    with pytest.raises(ValueError, match="RabbitMQ URL"):
+        with TestClient(create_app(settings)):
+            pytest.fail("the application started with an invalid broker URL")

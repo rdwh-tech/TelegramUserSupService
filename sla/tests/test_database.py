@@ -54,8 +54,10 @@ def test_database_role_is_local_to_transaction(database_dsn: str) -> None:
     asyncio.run(check_role())
 
 
-def test_readiness_can_query_database_using_analytics_role(database_dsn: str) -> None:
-    settings = Settings(db_dsn=SecretStr(database_dsn))
+def test_readiness_can_query_database_using_analytics_role(
+    database_dsn: str, broker_url: str
+) -> None:
+    settings = Settings(db_dsn=SecretStr(database_dsn), amqp_url=SecretStr(broker_url))
 
     with TestClient(create_app(settings)) as client:
         response = client.get("/ready")
@@ -64,10 +66,11 @@ def test_readiness_can_query_database_using_analytics_role(database_dsn: str) ->
     assert response.json() == {"status": "ok"}
 
 
-def test_database_login_failure_does_not_fail_health(database_dsn: str) -> None:
+def test_database_login_failure_does_not_fail_health(database_dsn: str, broker_url: str) -> None:
     invalid_url = make_url(database_dsn).set(password="invalid-sla-test-password")
     settings = Settings(
-        db_dsn=SecretStr(invalid_url.render_as_string(hide_password=False))
+        db_dsn=SecretStr(invalid_url.render_as_string(hide_password=False)),
+        amqp_url=SecretStr(broker_url),
     )
 
     with TestClient(create_app(settings)) as client:
@@ -77,6 +80,29 @@ def test_database_login_failure_does_not_fail_health(database_dsn: str) -> None:
     assert readiness.status_code == 503
     assert readiness.json() == {"status": "not_ready"}
     assert health.status_code == 200
+
+
+def test_readiness_requires_broker_settings(database_dsn: str) -> None:
+    settings = Settings(db_dsn=SecretStr(database_dsn), amqp_url=None)
+
+    with TestClient(create_app(settings)) as client:
+        readiness = client.get("/ready")
+        health = client.get("/health")
+
+    assert readiness.status_code == 503
+    assert health.status_code == 200
+
+
+def test_closed_broker_channel_does_not_fail_health(database_dsn: str, broker_url: str) -> None:
+    settings = Settings(db_dsn=SecretStr(database_dsn), amqp_url=SecretStr(broker_url))
+
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/ready").status_code == 200
+        channel = client.app_state["broker_channel"]
+        client.portal.call(channel.close)
+
+        assert client.get("/ready").status_code == 503
+        assert client.get("/health").status_code == 200
 
 
 def test_company_context_is_isolated_on_reused_connection(database_dsn: str) -> None:
