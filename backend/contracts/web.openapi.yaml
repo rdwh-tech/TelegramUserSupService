@@ -152,8 +152,16 @@ paths:
         required: true
         content:
           application/json: { schema: { type: object, required: [text], properties: { text: { type: string } } } }
-          multipart/form-data: { schema: { type: object, required: [text], properties: { text: { type: string }, files: { type: array, items: { type: string, format: binary } } } } }
+          multipart/form-data: { schema: { type: object, required: [text], properties: { text: { type: string, maxLength: 4000 }, files: { type: array, maxItems: 5, items: { type: string, format: binary } } } } }
       responses: { '201': { description: Pending message, content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } } }, default: { $ref: '#/components/responses/Error' } }
+  /attachments/{attachmentId}/file:
+    parameters: [{ name: attachmentId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      operationId: downloadMessageAttachment
+      description: Streams an attachment to the company administrator or currently assigned operator after checking ticket access.
+      responses:
+        '200': { description: Protected file stream, content: { '*/*': { schema: { type: string, format: binary } } } }
+        default: { $ref: '#/components/responses/Error' }
   /company/bot:
     get: { operationId: getCompanyBot, responses: { '200': { description: Bot configuration with masked token, content: { application/json: { schema: { $ref: '#/components/schemas/BotConfig' } } } }, default: { $ref: '#/components/responses/Error' } } }
     put:

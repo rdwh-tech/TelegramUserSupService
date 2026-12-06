@@ -158,6 +158,10 @@ func TestSettingsServiceBotTokenAndWelcomeMessage(t *testing.T) {
 	if len(repo.events) != 1 || repo.events[0] != "company.config_updated" {
 		t.Fatalf("events=%v", repo.events)
 	}
+	plaintext, err := service.BotToken(context.Background(), *admin.User.CompanyID)
+	if err != nil || plaintext != token {
+		t.Fatalf("decrypt bot token: %v", err)
+	}
 	other := "987654321:ABCDEFGHIJKLMNOPQRSTUV"
 	_, err = service.UpdateBotSettings(context.Background(), admin, BotSettingsPatch{Token: &other})
 	if !errors.Is(err, ErrBotReplacementDeferred) {

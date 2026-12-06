@@ -264,6 +264,42 @@ func (s *SettingsService) encrypt(token string) ([]byte, error) {
 	return aead.Seal(nonce, nonce, []byte(token), nil), nil
 }
 
+// BotToken is used only by the internal Telegram file downloader. The plaintext
+// must never be logged or included in an error returned to an HTTP client.
+func (s *SettingsService) BotToken(ctx context.Context, companyID uuid.UUID) (string, error) {
+	var ciphertext []byte
+	err := s.repo.WithinCompany(ctx, companyID, func(repo SettingsRepository) error {
+		cfg, loadErr := repo.BotSettings(ctx, companyID, false)
+		if loadErr != nil {
+			return loadErr
+		}
+		if !cfg.IsConnected || len(cfg.TokenCiphertext) == 0 {
+			return ErrSettingsNotFound
+		}
+		ciphertext = cfg.TokenCiphertext
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	block, err := aes.NewCipher(s.key[:])
+	if err != nil {
+		return "", err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	if len(ciphertext) < aead.NonceSize() {
+		return "", ErrSettingsValidation
+	}
+	token, err := aead.Open(nil, ciphertext[:aead.NonceSize()], ciphertext[aead.NonceSize():], nil)
+	if err != nil {
+		return "", ErrSettingsValidation
+	}
+	return string(token), nil
+}
+
 func (s *SettingsService) BotConfig(ctx context.Context, companyID uuid.UUID) (BotPublicConfig, error) {
 	var out BotPublicConfig
 	err := s.repo.WithinCompany(ctx, companyID, func(repo SettingsRepository) error {
