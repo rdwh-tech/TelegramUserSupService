@@ -71,7 +71,7 @@ class OperatorDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.api = Mock()
         self.api.report_delivery = AsyncMock()
         self.api.download_attachment = AsyncMock(
-            return_value=(b"file content", "application/pdf", "manual.pdf")
+            return_value=(b"file content", "manual.pdf", "application/pdf")
         )
         self.message_id = str(uuid4())
         self.payload = {"message_id": self.message_id, "content": "Hello", "attachments": []}
