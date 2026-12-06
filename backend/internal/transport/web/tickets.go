@@ -19,15 +19,23 @@ type TicketService interface {
 	Assign(context.Context, auth.Principal, uuid.UUID) (tickets.Ticket, error)
 	Escalate(context.Context, auth.Principal, uuid.UUID, *string) (tickets.Ticket, error)
 	Close(context.Context, auth.Principal, uuid.UUID, *string) (tickets.Ticket, error)
+	Search(context.Context, auth.Principal, tickets.SearchFilter) ([]tickets.Ticket, error)
+	Archive(context.Context, auth.Principal, tickets.SearchFilter) ([]tickets.Ticket, error)
+	History(context.Context, auth.Principal, uuid.UUID) ([]tickets.StatusChange, error)
+	WaitForClient(context.Context, auth.Principal, uuid.UUID) (tickets.Ticket, error)
 }
 
 func (h *Handler) ticketRoutes(r chi.Router) {
 	r.Get("/api/tickets/queue/l1", h.queue("l1"))
 	r.Get("/api/tickets/queue/l2", h.queue("l2"))
 	r.Get("/api/tickets/my-active", h.myActive)
+	r.Get("/api/tickets/archive", h.archiveTickets)
+	r.Get("/api/tickets/search", h.searchTickets)
 	r.Get("/api/tickets/{ticketId}", h.getTicket)
+	r.Get("/api/tickets/{ticketId}/history", h.ticketHistory)
 	r.Post("/api/tickets/{ticketId}/assign", h.assignTicket)
 	r.Post("/api/tickets/{ticketId}/escalate", h.escalateTicket)
+	r.Post("/api/tickets/{ticketId}/wait-client", h.waitForClient)
 	r.Post("/api/tickets/{ticketId}/close", h.closeTicket)
 }
 
@@ -145,6 +153,8 @@ func writeTicketError(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.Error(w, http.StatusConflict, "TICKET_ALREADY_TAKEN", "Ticket is already taken", requestID(r), nil)
 	case errors.Is(err, tickets.ErrActiveExists):
 		httpjson.Error(w, http.StatusConflict, "ACTIVE_TICKET_EXISTS", "Operator already has an active ticket", requestID(r), nil)
+	case errors.Is(err, tickets.ErrTransitionForbidden):
+		httpjson.Error(w, http.StatusConflict, "STATUS_TRANSITION_FORBIDDEN", "Status transition is forbidden", requestID(r), nil)
 	default:
 		httpjson.Error(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable", requestID(r), nil)
 	}

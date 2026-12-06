@@ -21,12 +21,15 @@ type Repository interface {
 	SaveReopen(context.Context, Ticket, time.Time) error
 	WithinCompany(context.Context, uuid.UUID, func(Repository) error) error
 	ListQueue(context.Context, uuid.UUID, string) ([]Ticket, error)
+	Search(context.Context, uuid.UUID, SearchFilter) ([]Ticket, error)
+	StatusHistory(context.Context, uuid.UUID, uuid.UUID) ([]StatusChange, error)
 	ActiveForOperator(context.Context, uuid.UUID, uuid.UUID) (*Ticket, error)
 	ByID(context.Context, uuid.UUID, uuid.UUID) (Ticket, error)
 	LockOperator(context.Context, uuid.UUID, uuid.UUID) (Operator, error)
 	HasActive(context.Context, uuid.UUID, uuid.UUID) (bool, error)
 	LockTicket(context.Context, uuid.UUID, uuid.UUID) (Ticket, error)
 	SaveAssignment(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, time.Time) error
+	SaveWaiting(context.Context, uuid.UUID, uuid.UUID, time.Time) error
 	AddStatusChange(context.Context, StatusChange) error
 	Emit(context.Context, IntegrationEvent) error
 	SaveEscalation(context.Context, Ticket, uuid.UUID, *string, time.Time) error
