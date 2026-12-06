@@ -96,6 +96,10 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		if initErr != nil {
 			return errors.New("initialize staff service")
 		}
+		managementService, initErr := staff.NewManagementService(staffRepo, logger)
+		if initErr != nil {
+			return errors.New("initialize staff management service")
+		}
 		ticketRepo, initErr := tickets.NewPostgresRepository(db.DB, logger)
 		if initErr != nil {
 			return errors.New("initialize tickets repository")
@@ -112,7 +116,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		if initErr != nil {
 			return errors.New("initialize company settings service")
 		}
-		authHandler = webtransport.NewHandlerWithSettings(authService, companyService, staffService, ticketService, settingsService, logger)
+		authHandler = webtransport.NewHandlerWithManagement(authService, companyService, staffService, ticketService, settingsService, managementService, logger)
 		botHandler = bottransport.NewHandlerWithSettings(ticketService, settingsService, logger)
 	}
 
