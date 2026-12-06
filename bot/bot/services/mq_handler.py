@@ -6,6 +6,7 @@ from bot import texts
 from bot.keyboards.csat import csat_keyboard
 from bot.states import BotState
 
+from .broadcast_delivery import send_broadcast
 from .mq_events import BotEvent
 from .operator_delivery import deliver_operator_message
 from .system_events import (
@@ -49,6 +50,8 @@ class BotEventHandler:
     api: object | None = None
     replacement_requested: bool = False
 
+    redis: object | None = None  # Per-recipient campaign ledger
+
     async def __call__(self, event: BotEvent) -> None:
         if event.event_type not in {
             "ticket.taken",
@@ -58,10 +61,23 @@ class BotEventHandler:
             "ticket.status_changed",
             "company.config_updated",
             "company.bot_replaced",
+            "broadcast.requested",
         }:
             raise NotImplementedError(
                 f"MQ business handler for {event.event_type} is not implemented"
             )
+
+        if event.event_type == "broadcast.requested":
+            if self.api is None or self.redis is None:
+                raise RuntimeError("broadcast.requested requires API client and Redis")
+            await send_broadcast(
+                bot=self.bot,
+                api=self.api,
+                redis=self.redis,
+                company_id=event.company_id,
+                payload=event.payload,
+            )
+            return
 
         if event.event_type == "company.config_updated":
             if self.api is None:
