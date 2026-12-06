@@ -16,6 +16,7 @@ from bot.handlers.fallback import router as fallback_router
 from bot.handlers.faq import router as faq_router
 from bot.handlers.ticket import router as ticket_router
 from bot.services.api_client import build_api_client
+from bot.services.mq_runtime import run_polling_with_mq
 from bot.texts import COMMANDS
 
 logger = logging.getLogger(__name__)
@@ -58,10 +59,11 @@ async def main() -> None:
 
             logger.info("Starting Telegram bot")
 
-            await dispatcher.start_polling(
-                bot,
+            await run_polling_with_mq(
+                bot=bot,
+                dispatcher=dispatcher,
                 api_client=api_client,
-                close_bot_session=False,
+                settings=settings,
             )
     finally:
         await api_client.aclose()
