@@ -50,7 +50,7 @@ class BotEventHandler:
     api: object | None = None
     replacement_requested: bool = False
 
-    redis: object | None = None  # Per-recipient campaign ledger
+    redis: object | None = None  # Delivery results and broadcast ledger
 
     async def __call__(self, event: BotEvent) -> None:
         if event.event_type not in {
@@ -100,10 +100,15 @@ class BotEventHandler:
             return
 
         if event.event_type == "message.operator":
-            if self.api is None:
-                raise RuntimeError("message.operator requires an API client")
+            if self.api is None or self.redis is None:
+                raise RuntimeError("message.operator requires API client and Redis")
             await deliver_operator_message(
-                bot=self.bot, api=self.api, payload=event.payload, chat_id=chat_id
+                bot=self.bot,
+                api=self.api,
+                payload=event.payload,
+                chat_id=chat_id,
+                redis=self.redis,
+                company_id=event.company_id,
             )
             return
 

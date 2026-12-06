@@ -126,6 +126,54 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
         result = await self.consumer.process(self.channel, message)
         return message, result
 
+    async def test_delivery_report_failure_does_not_duplicate_message(self):
+        self.api.report_delivery.side_effect = [RuntimeError("API unavailable"), None]
+
+        first, _ = await self.process_fixture("bot_message_operator.json")
+        first.reject.assert_awaited_once_with(requeue=False)
+        first.ack.assert_not_awaited()
+
+        second, result = await self.process_fixture("bot_message_operator.json")
+        self.assertEqual(result, "message.operator")
+        second.ack.assert_awaited_once()
+        second.reject.assert_not_awaited()
+        self.bot.send_document.assert_awaited_once()
+        self.api.download_attachment.assert_awaited_once()
+        self.assertEqual(self.api.report_delivery.await_args_list, [
+            call(MESSAGE_ID, True, telegram_message_id=102),
+            call(MESSAGE_ID, True, telegram_message_id=102),
+        ])
+
+    async def test_failed_delivery_report_is_retried_without_repeating_download(self):
+        from bot.services.api_client import ApiError
+
+        self.api.download_attachment.side_effect = ApiError("missing attachment")
+        self.api.report_delivery.side_effect = [RuntimeError("API unavailable"), None]
+        first, _ = await self.process_fixture("bot_message_operator.json")
+        first.reject.assert_awaited_once_with(requeue=False)
+        first.ack.assert_not_awaited()
+
+        second, result = await self.process_fixture("bot_message_operator.json")
+        self.assertEqual(result, "message.operator")
+        second.ack.assert_awaited_once()
+        self.api.download_attachment.assert_awaited_once()
+        self.bot.send_document.assert_not_awaited()
+        expected = call(MESSAGE_ID, False, error_code="FILE_DOWNLOAD_FAILED", error="File download failed")
+        self.assertEqual(self.api.report_delivery.await_args_list, [expected, expected])
+
+    async def test_transient_operator_send_failure_still_retries_delivery(self):
+        self.bot.send_document.side_effect = [RuntimeError("network outage"), SimpleNamespace(message_id=102)]
+        first, _ = await self.process_fixture("bot_message_operator.json")
+        first.reject.assert_awaited_once_with(requeue=False)
+        self.api.report_delivery.assert_not_awaited()
+        self.assertNotIn(f"bot:delivery:{COMPANY_ID}:{MESSAGE_ID}", self.redis.kv)
+
+        second, result = await self.process_fixture("bot_message_operator.json")
+        self.assertEqual(result, "message.operator")
+        second.ack.assert_awaited_once()
+        self.assertEqual(self.bot.send_document.await_count, 2)
+        self.api.report_delivery.assert_awaited_once_with(MESSAGE_ID, True, telegram_message_id=102)
+
     async def test_all_backend_bot_event_fixtures_parse(self):
         for name, event_type in FIXTURES.items():
             with self.subTest(fixture=name):
