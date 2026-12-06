@@ -125,7 +125,7 @@ func (h *Handler) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 		writeMessageError(w, r, err)
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	w.Header().Set("Content-Type", a.MIMEType)
 	w.Header().Set("Content-Length", strconv.FormatInt(a.FileSizeBytes, 10))
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": a.FileName}))

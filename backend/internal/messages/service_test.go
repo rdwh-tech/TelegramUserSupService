@@ -259,7 +259,11 @@ func TestOperatorFileOnlyDoesNotCompleteFirstResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Errorf("close attachment: %v", err)
+		}
+	}()
 	got, err := io.ReadAll(file)
 	if err != nil || !bytes.Equal(got, pdf) {
 		t.Fatalf("download: %q %v", got, err)

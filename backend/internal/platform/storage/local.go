@@ -35,7 +35,7 @@ func (s *Local) Put(ctx context.Context, id uuid.UUID, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(temp.Name())
+	defer func() { _ = os.Remove(temp.Name()) }()
 	if err = temp.Chmod(0600); err != nil {
 		_ = temp.Close()
 		return err
