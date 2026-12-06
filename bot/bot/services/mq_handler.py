@@ -8,6 +8,11 @@ from bot.states import BotState
 
 from .mq_events import BotEvent
 from .operator_delivery import deliver_operator_message
+from .system_events import (
+    refresh_company_config,
+    ticket_status_notification,
+    validate_bot_replaced,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +39,7 @@ def _required_ticket(payload: dict) -> tuple[int, str, int]:
         raise InvalidPayloadError("ticket_number must be a positive integer")
     return chat_id, str(parsed), ticket_number
 
+
 @dataclass(slots=True)
 class BotEventHandler:
     """Perform business side-effects; transport handles deduplication and ack."""
@@ -41,6 +47,7 @@ class BotEventHandler:
     bot: object
     fsm: object
     api: object | None = None
+    replacement_requested: bool = False
 
     async def __call__(self, event: BotEvent) -> None:
         if event.event_type not in {
@@ -48,12 +55,33 @@ class BotEventHandler:
             "ticket.escalated",
             "ticket.closed",
             "message.operator",
+            "ticket.status_changed",
+            "company.config_updated",
+            "company.bot_replaced",
         }:
             raise NotImplementedError(
                 f"MQ business handler for {event.event_type} is not implemented"
             )
 
+        if event.event_type == "company.config_updated":
+            if self.api is None:
+                raise RuntimeError("company.config_updated requires an API client")
+            await refresh_company_config(self.api, event.payload)
+            return
+
+        if event.event_type == "company.bot_replaced":
+            validate_bot_replaced(event.payload)
+            self.replacement_requested = True
+            logger.info("Bot replacement requested for this company")
+            return
+
         chat_id, ticket_id, ticket_number = _required_ticket(event.payload)
+
+        if event.event_type == "ticket.status_changed":
+            text = ticket_status_notification(event.payload, ticket_number)
+            if text is not None:
+                await self.bot.send_message(chat_id, text)
+            return
 
         if event.event_type == "message.operator":
             if self.api is None:
