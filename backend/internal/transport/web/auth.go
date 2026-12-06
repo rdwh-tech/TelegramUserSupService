@@ -45,6 +45,7 @@ type Handler struct {
 	companies CompanyService
 	staff     StaffService
 	tickets   TicketService
+	settings  SettingsService
 	logger    *slog.Logger
 }
 
@@ -53,10 +54,14 @@ func NewHandler(a AuthService, c CompanyService, s StaffService, logger *slog.Lo
 }
 
 func NewHandlerWithTickets(a AuthService, c CompanyService, s StaffService, t TicketService, logger *slog.Logger) *Handler {
+	return NewHandlerWithSettings(a, c, s, t, nil, logger)
+}
+
+func NewHandlerWithSettings(a AuthService, c CompanyService, s StaffService, t TicketService, settings SettingsService, logger *slog.Logger) *Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{a, c, s, t, logger.With("layer", "handler", "component", "auth")}
+	return &Handler{auth: a, companies: c, staff: s, tickets: t, settings: settings, logger: logger.With("layer", "handler", "component", "auth")}
 }
 
 type userResponse struct {
@@ -98,6 +103,9 @@ func (h *Handler) Routes(r chi.Router) {
 		p.Post("/api/operator/invitations/{invitationId}/reject", h.reject)
 		if h.tickets != nil {
 			h.ticketRoutes(p)
+		}
+		if h.settings != nil {
+			h.settingsRoutes(p)
 		}
 	})
 	r.Get("/internal/auth/v1/session", h.internalSession)
@@ -331,6 +339,12 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, auth.ErrValidation):
 		status, code, message = 422, "VALIDATION_ERROR", "Request validation failed"
+	case errors.Is(err, companies.ErrSettingsValidation), errors.Is(err, companies.ErrTokenInvalid):
+		status, code, message = 422, "VALIDATION_ERROR", "Request validation failed"
+	case errors.Is(err, companies.ErrSettingsNotFound):
+		status, code, message = 404, "NOT_FOUND", "Resource not found"
+	case errors.Is(err, companies.ErrBotReplacementDeferred):
+		status, code, message = 409, "BOT_REPLACEMENT_DEFERRED", "Bot replacement is not available"
 	case errors.Is(err, auth.ErrLoginExists):
 		status, code, message = 409, "LOGIN_ALREADY_EXISTS", "Login is already in use"
 	case errors.Is(err, auth.ErrInvalidCredentials):

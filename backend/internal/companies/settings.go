@@ -1,0 +1,418 @@
+package companies
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/requestctx"
+)
+
+var (
+	ErrSettingsValidation     = errors.New("invalid company settings")
+	ErrSettingsNotFound       = errors.New("company setting not found")
+	ErrTokenInvalid           = errors.New("invalid Telegram bot token")
+	ErrBotReplacementDeferred = errors.New("bot replacement is deferred")
+)
+
+type BotSettings struct {
+	ID              uuid.UUID
+	CompanyID       uuid.UUID
+	TokenHash       string
+	TokenCiphertext []byte
+	Username        *string
+	WelcomeMessage  string
+	IsConnected     bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type FAQ struct {
+	ID        uuid.UUID
+	CompanyID uuid.UUID
+	Question  string
+	Answer    string
+	SortOrder int
+	IsActive  bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type FAQPatch struct {
+	Question  *string
+	Answer    *string
+	SortOrder *int
+	IsActive  *bool
+}
+
+type BotSettingsPatch struct {
+	Token          *string
+	WelcomeMessage *string
+}
+
+type BotPublicConfig struct {
+	CompanyID        uuid.UUID
+	CompanyName      string
+	IsCompanyActive  bool
+	WelcomeMessage   string
+	AttachmentLimits AttachmentLimits
+	UpdatedAt        time.Time
+}
+
+type AttachmentLimits struct {
+	MaxFileSizeBytes   int
+	PhotoMIMETypes     []string
+	DocumentExtensions []string
+}
+
+type SettingsRepository interface {
+	WithinCompany(context.Context, uuid.UUID, func(SettingsRepository) error) error
+	Company(context.Context, uuid.UUID) (Company, error)
+	BotSettings(context.Context, uuid.UUID, bool) (BotSettings, error)
+	SaveBotSettings(context.Context, BotSettings) error
+	ListFAQs(context.Context, uuid.UUID, bool) ([]FAQ, error)
+	FAQ(context.Context, uuid.UUID, uuid.UUID) (FAQ, error)
+	CreateFAQ(context.Context, FAQ) error
+	SaveFAQ(context.Context, FAQ) error
+	DeleteFAQ(context.Context, uuid.UUID, uuid.UUID) error
+	EmitSettingsEvent(context.Context, uuid.UUID, string, []byte, time.Time) error
+	AuditSettings(context.Context, uuid.UUID, uuid.UUID, string, uuid.UUID, time.Time) error
+	LockCompany(context.Context, uuid.UUID) (Company, error)
+	SaveCompany(context.Context, Company) error
+	Schedule(context.Context, uuid.UUID) ([]Schedule, error)
+	SaveSchedule(context.Context, uuid.UUID, []Schedule) error
+	SnapshotSchedule(context.Context, uuid.UUID, bool) error
+	ActiveSLA(context.Context, uuid.UUID) (SLA, error)
+	SaveSLA(context.Context, SLA, uuid.UUID) error
+	AuditCompanyChange(context.Context, uuid.UUID, uuid.UUID, string, time.Time) error
+}
+
+type BotTokenVerifier interface {
+	Verify(context.Context, string) (string, error)
+}
+
+type SettingsService struct {
+	repo     SettingsRepository
+	verifier BotTokenVerifier
+	key      [32]byte
+	now      func() time.Time
+	logger   *slog.Logger
+}
+
+// The API secret remains outside the database; a domain-separated key keeps
+// encrypted Telegram credentials independent from JWT signing operations.
+func NewSettingsService(repo SettingsRepository, verifier BotTokenVerifier, apiSecret string, logger *slog.Logger) (*SettingsService, error) {
+	if repo == nil || verifier == nil || apiSecret == "" {
+		return nil, ErrSettingsValidation
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &SettingsService{repo: repo, verifier: verifier, key: sha256.Sum256([]byte("bot-token-encryption:v1:" + apiSecret)), now: func() time.Time { return time.Now().UTC() }, logger: logger.With("layer", "service", "component", "company_settings")}, nil
+}
+
+func companyFor(p auth.Principal, write bool) (uuid.UUID, error) {
+	if p.User.IsBlocked || p.User.CompanyID == nil || *p.User.CompanyID == uuid.Nil {
+		return uuid.Nil, auth.ErrAccessDenied
+	}
+	if write && p.User.Role != auth.RoleAdmin {
+		return uuid.Nil, auth.ErrAccessDenied
+	}
+	return *p.User.CompanyID, nil
+}
+
+func (s *SettingsService) GetBotSettings(ctx context.Context, p auth.Principal) (BotSettings, error) {
+	id, err := companyFor(p, false)
+	if err != nil {
+		return BotSettings{}, err
+	}
+	var result BotSettings
+	err = s.repo.WithinCompany(ctx, id, func(repo SettingsRepository) error {
+		var e error
+		result, e = repo.BotSettings(ctx, id, false)
+		return e
+	})
+	return result, err
+}
+
+func (s *SettingsService) UpdateBotSettings(ctx context.Context, p auth.Principal, patch BotSettingsPatch) (BotSettings, error) {
+	id, err := companyFor(p, true)
+	if err != nil {
+		return BotSettings{}, err
+	}
+	if patch.Token == nil && patch.WelcomeMessage == nil {
+		return BotSettings{}, ErrSettingsValidation
+	}
+	if patch.WelcomeMessage != nil && (strings.TrimSpace(*patch.WelcomeMessage) == "" || utf8.RuneCountInString(*patch.WelcomeMessage) > 4000) {
+		return BotSettings{}, ErrSettingsValidation
+	}
+	var encrypted []byte
+	var tokenHash, username string
+	if patch.Token != nil {
+		if !validBotToken(*patch.Token) {
+			return BotSettings{}, ErrSettingsValidation
+		}
+		tokenHash = fmt.Sprintf("%x", sha256.Sum256([]byte(*patch.Token)))
+		current, readErr := s.GetBotSettings(ctx, p)
+		if readErr != nil {
+			return BotSettings{}, readErr
+		}
+		if current.TokenHash != "" && current.TokenHash != tokenHash {
+			return BotSettings{}, ErrBotReplacementDeferred
+		}
+		username, err = s.verifier.Verify(ctx, *patch.Token)
+		if err != nil {
+			return BotSettings{}, err
+		}
+		encrypted, err = s.encrypt(*patch.Token)
+		if err != nil {
+			return BotSettings{}, fmt.Errorf("encrypt bot token: %w", err)
+		}
+	}
+	var result BotSettings
+	err = s.repo.WithinCompany(ctx, id, func(repo SettingsRepository) error {
+		current, e := repo.BotSettings(ctx, id, true)
+		if e != nil {
+			return e
+		}
+		changed := make([]string, 0, 1)
+		tokenChanged := patch.Token != nil && (tokenHash != current.TokenHash || len(current.TokenCiphertext) == 0)
+		if tokenChanged {
+			if current.TokenHash != "" && tokenHash != current.TokenHash {
+				return ErrBotReplacementDeferred
+			}
+			current.TokenHash, current.TokenCiphertext, current.Username, current.IsConnected = tokenHash, encrypted, &username, true
+		}
+		if patch.WelcomeMessage != nil && *patch.WelcomeMessage != current.WelcomeMessage {
+			current.WelcomeMessage = *patch.WelcomeMessage
+			changed = append(changed, "welcome_message")
+		}
+		if len(changed) == 0 && !tokenChanged {
+			result = current
+			return nil
+		}
+		current.UpdatedAt = s.now()
+		if e = repo.SaveBotSettings(ctx, current); e != nil {
+			return e
+		}
+		if e = repo.AuditSettings(ctx, id, p.User.ID, "bot_config", current.ID, current.UpdatedAt); e != nil {
+			return e
+		}
+		if len(changed) > 0 {
+			payload, _ := json.Marshal(map[string]any{"changed": changed})
+			if e = repo.EmitSettingsEvent(ctx, id, "company.config_updated", payload, current.UpdatedAt); e != nil {
+				return e
+			}
+		}
+		result = current
+		return nil
+	})
+	if err == nil {
+		s.logger.Info("bot settings updated", "request_id", requestctx.RequestID(ctx), "company_id", id)
+	}
+	return result, err
+}
+
+func validBotToken(token string) bool {
+	if len(token) < 20 || len(token) > 255 {
+		return false
+	}
+	id, secret, ok := strings.Cut(token, ":")
+	if !ok || id == "" || len(secret) < 16 {
+		return false
+	}
+	for _, r := range id {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	for _, r := range secret {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_', r == '-':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (s *SettingsService) encrypt(token string) ([]byte, error) {
+	block, err := aes.NewCipher(s.key[:])
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err = rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return aead.Seal(nonce, nonce, []byte(token), nil), nil
+}
+
+func (s *SettingsService) BotConfig(ctx context.Context, companyID uuid.UUID) (BotPublicConfig, error) {
+	var out BotPublicConfig
+	err := s.repo.WithinCompany(ctx, companyID, func(repo SettingsRepository) error {
+		company, err := repo.Company(ctx, companyID)
+		if err != nil {
+			return err
+		}
+		cfg, err := repo.BotSettings(ctx, companyID, false)
+		if err != nil {
+			return err
+		}
+		out = BotPublicConfig{CompanyID: companyID, CompanyName: company.Name, IsCompanyActive: company.IsActive,
+			WelcomeMessage: cfg.WelcomeMessage, AttachmentLimits: AttachmentLimits{MaxFileSizeBytes: 20 * 1024 * 1024,
+				PhotoMIMETypes: []string{"image/jpeg", "image/png", "image/webp"}, DocumentExtensions: []string{".pdf", ".docx", ".txt", ".zip"}}, UpdatedAt: cfg.UpdatedAt}
+		return nil
+	})
+	return out, err
+}
+
+func (s *SettingsService) ListFAQs(ctx context.Context, p auth.Principal) ([]FAQ, error) {
+	id, err := companyFor(p, false)
+	if err != nil {
+		return nil, err
+	}
+	return s.listFAQs(ctx, id, false)
+}
+
+func (s *SettingsService) BotFAQs(ctx context.Context, companyID uuid.UUID) ([]FAQ, error) {
+	return s.listFAQs(ctx, companyID, true)
+}
+
+func (s *SettingsService) listFAQs(ctx context.Context, id uuid.UUID, activeOnly bool) ([]FAQ, error) {
+	var result []FAQ
+	err := s.repo.WithinCompany(ctx, id, func(repo SettingsRepository) error {
+		var e error
+		result, e = repo.ListFAQs(ctx, id, activeOnly)
+		return e
+	})
+	if result == nil {
+		result = []FAQ{}
+	}
+	return result, err
+}
+
+func validateFAQ(question, answer string, order int) error {
+	if strings.TrimSpace(question) == "" || utf8.RuneCountInString(question) > 500 || strings.TrimSpace(answer) == "" || utf8.RuneCountInString(answer) > 10000 || order < 0 {
+		return ErrSettingsValidation
+	}
+	return nil
+}
+
+func (s *SettingsService) CreateFAQ(ctx context.Context, p auth.Principal, question, answer string, order int) (FAQ, error) {
+	id, err := companyFor(p, true)
+	if err != nil {
+		return FAQ{}, err
+	}
+	question, answer = strings.TrimSpace(question), strings.TrimSpace(answer)
+	if err = validateFAQ(question, answer, order); err != nil {
+		return FAQ{}, err
+	}
+	now := s.now()
+	faq := FAQ{ID: uuid.New(), CompanyID: id, Question: question, Answer: answer, SortOrder: order, IsActive: true, CreatedAt: now, UpdatedAt: now}
+	err = s.repo.WithinCompany(ctx, id, func(repo SettingsRepository) error {
+		if e := repo.CreateFAQ(ctx, faq); e != nil {
+			return e
+		}
+		if e := repo.AuditSettings(ctx, id, p.User.ID, "company_faq", faq.ID, now); e != nil {
+			return e
+		}
+		return emitFAQ(ctx, repo, id, now)
+	})
+	if err == nil {
+		s.logger.Info("FAQ created", "request_id", requestctx.RequestID(ctx), "company_id", id, "faq_id", faq.ID)
+	}
+	return faq, err
+}
+
+func (s *SettingsService) UpdateFAQ(ctx context.Context, p auth.Principal, faqID uuid.UUID, patch FAQPatch) (FAQ, error) {
+	id, err := companyFor(p, true)
+	if err != nil {
+		return FAQ{}, err
+	}
+	if faqID == uuid.Nil || patch.Question == nil && patch.Answer == nil && patch.SortOrder == nil && patch.IsActive == nil {
+		return FAQ{}, ErrSettingsValidation
+	}
+	var result FAQ
+	err = s.repo.WithinCompany(ctx, id, func(repo SettingsRepository) error {
+		faq, e := repo.FAQ(ctx, id, faqID)
+		if e != nil {
+			return e
+		}
+		if patch.Question != nil {
+			faq.Question = strings.TrimSpace(*patch.Question)
+		}
+		if patch.Answer != nil {
+			faq.Answer = strings.TrimSpace(*patch.Answer)
+		}
+		if patch.SortOrder != nil {
+			faq.SortOrder = *patch.SortOrder
+		}
+		if patch.IsActive != nil {
+			faq.IsActive = *patch.IsActive
+		}
+		if e = validateFAQ(faq.Question, faq.Answer, faq.SortOrder); e != nil {
+			return e
+		}
+		faq.UpdatedAt = s.now()
+		if e = repo.SaveFAQ(ctx, faq); e != nil {
+			return e
+		}
+		if e = repo.AuditSettings(ctx, id, p.User.ID, "company_faq", faq.ID, faq.UpdatedAt); e != nil {
+			return e
+		}
+		if e = emitFAQ(ctx, repo, id, faq.UpdatedAt); e != nil {
+			return e
+		}
+		result = faq
+		return nil
+	})
+	if err == nil {
+		s.logger.Info("FAQ updated", "request_id", requestctx.RequestID(ctx), "company_id", id, "faq_id", faqID)
+	}
+	return result, err
+}
+
+func (s *SettingsService) DeleteFAQ(ctx context.Context, p auth.Principal, faqID uuid.UUID) error {
+	id, err := companyFor(p, true)
+	if err != nil {
+		return err
+	}
+	if faqID == uuid.Nil {
+		return ErrSettingsValidation
+	}
+	err = s.repo.WithinCompany(ctx, id, func(repo SettingsRepository) error {
+		if e := repo.DeleteFAQ(ctx, id, faqID); e != nil {
+			return e
+		}
+		at := s.now()
+		if e := repo.AuditSettings(ctx, id, p.User.ID, "company_faq", faqID, at); e != nil {
+			return e
+		}
+		return emitFAQ(ctx, repo, id, at)
+	})
+	if err == nil {
+		s.logger.Info("FAQ deleted", "request_id", requestctx.RequestID(ctx), "company_id", id, "faq_id", faqID)
+	}
+	return err
+}
+
+func emitFAQ(ctx context.Context, repo SettingsRepository, id uuid.UUID, at time.Time) error {
+	return repo.EmitSettingsEvent(ctx, id, "company.config_updated", []byte(`{"changed":["faq"]}`), at)
+}

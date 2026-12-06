@@ -142,12 +142,15 @@ type Company struct {
 func (Company) TableName() string { return "companies" }
 
 type BotConfig struct {
-	ID             uuid.UUID `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
-	CompanyID      uuid.UUID `gorm:"type:uuid;not null;uniqueIndex"`
-	BotTokenHash   string    `gorm:"type:varchar(64);not null"`
-	BotUsername    *string   `gorm:"type:varchar(255)"`
-	WelcomeMessage string    `gorm:"type:text;not null"`
-	IsConnected    bool      `gorm:"not null;default:false"`
+	ID                 uuid.UUID `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
+	CompanyID          uuid.UUID `gorm:"type:uuid;not null;uniqueIndex"`
+	BotTokenHash       string    `gorm:"type:varchar(64);not null"`
+	BotUsername        *string   `gorm:"type:varchar(255)"`
+	WelcomeMessage     string    `gorm:"type:text;not null"`
+	IsConnected        bool      `gorm:"not null;default:false"`
+	BotTokenCiphertext []byte    `gorm:"type:bytea"`
+	CreatedAt          time.Time `gorm:"not null;default:now()"`
+	UpdatedAt          time.Time `gorm:"not null;default:now()"`
 }
 
 func (BotConfig) TableName() string { return "bot_configs" }
@@ -175,6 +178,7 @@ type CompanySLAPolicy struct {
 	TTRLimitMinutesL2 *int      `gorm:"default:60"`
 	ARTLimitMinutesL2 *int      `gorm:"default:5"`
 	IsActive          bool      `gorm:"not null;default:true"`
+	CreatedAt         time.Time `gorm:"not null;default:now()"`
 }
 
 func (CompanySLAPolicy) TableName() string { return "company_sla_policies" }
@@ -186,6 +190,8 @@ type CompanyFAQ struct {
 	Answer    string    `gorm:"type:text;not null"`
 	SortOrder int       `gorm:"not null;default:0"`
 	IsActive  bool      `gorm:"not null;default:true"`
+	CreatedAt time.Time `gorm:"not null;default:now()"`
+	UpdatedAt time.Time `gorm:"not null;default:now()"`
 }
 
 func (CompanyFAQ) TableName() string { return "company_faqs" }
