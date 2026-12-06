@@ -123,6 +123,44 @@ func TestPostgresRepositoryScopesQueueAndLoadsClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := repo.WithinCompany(context.Background(), companyID, func(tx Repository) error {
+		found, e := tx.Search(context.Background(), companyID, SearchFilter{Status: "in_progress", TicketID: &ticketID, Limit: 10})
+		if e != nil {
+			return e
+		}
+		if len(found) != 1 || found[0].ID != ticketID {
+			t.Fatalf("ticket search=%+v", found)
+		}
+		changes, e := tx.StatusHistory(context.Background(), companyID, ticketID)
+		if e != nil {
+			return e
+		}
+		if len(changes) == 0 || changes[len(changes)-1].Trigger != "operator_take" {
+			t.Fatalf("history=%+v", changes)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.WithinCompany(context.Background(), otherID, func(tx Repository) error {
+		found, e := tx.Search(context.Background(), otherID, SearchFilter{TicketID: &ticketID, Limit: 10})
+		if e != nil {
+			return e
+		}
+		if len(found) != 0 {
+			t.Fatalf("cross-tenant search=%+v", found)
+		}
+		changes, e := tx.StatusHistory(context.Background(), otherID, ticketID)
+		if e != nil {
+			return e
+		}
+		if len(changes) != 0 {
+			t.Fatalf("cross-tenant history=%+v", changes)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if assigned.Status != "in_progress" || assigned.AssignedOperatorID == nil || *assigned.AssignedOperatorID != operatorID {
 		t.Fatalf("assignment result: %+v", assigned)
 	}
@@ -135,6 +173,13 @@ func TestPostgresRepositoryScopesQueueAndLoadsClient(t *testing.T) {
 	}
 	if historyCount != 1 || eventCount != 3 {
 		t.Fatalf("assignment history=%d outbox=%d, want 1 and 3", historyCount, eventCount)
+	}
+	waited, err := service.WaitForClient(context.Background(), principal, ticketID)
+	if err != nil || waited.Status != "waiting_client" {
+		t.Fatalf("wait result=%+v error=%v", waited, err)
+	}
+	if _, err := service.WaitForClient(context.Background(), principal, ticketID); err != ErrTransitionForbidden {
+		t.Fatalf("repeat wait error=%v", err)
 	}
 	if _, err := service.Assign(context.Background(), principal, escalatedID); err != ErrActiveExists {
 		t.Fatalf("busy operator assignment error=%v", err)
@@ -154,8 +199,8 @@ func TestPostgresRepositoryScopesQueueAndLoadsClient(t *testing.T) {
 	if err := db.Raw(`SELECT count(*) FROM outbox_events WHERE aggregate_id = ?`, ticketID).Scan(&afterEscalation).Error; err != nil {
 		t.Fatal(err)
 	}
-	if afterEscalation != 6 {
-		t.Fatalf("outbox after escalation=%d, want 6", afterEscalation)
+	if afterEscalation != 8 {
+		t.Fatalf("outbox after escalation=%d, want 8", afterEscalation)
 	}
 	rollbackClientID, rollbackTicketID := uuid.New(), uuid.New()
 	if err := db.Exec(`INSERT INTO clients(id, company_id, telegram_user_id, telegram_chat_id) VALUES (?, ?, 5, 6)`, rollbackClientID, companyID).Error; err != nil {
