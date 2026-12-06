@@ -27,9 +27,12 @@ type TicketService interface {
 
 type Handler struct {
 	service  TicketService
+	messages MessageService
 	settings SettingsService
 	log      *slog.Logger
 }
+
+func (h *Handler) SetMessageService(service MessageService) { h.messages = service }
 
 func NewHandler(service TicketService, log *slog.Logger) *Handler {
 	return NewHandlerWithSettings(service, nil, log)
@@ -50,6 +53,9 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Get("/internal/bot/v1/clients/{telegram_user_id}/context", h.clientContext)
 	r.Post("/internal/bot/v1/tickets", h.create)
 	r.Post("/internal/bot/v1/tickets/{ticket_id}/reopen", h.reopen)
+	if h.messages != nil {
+		h.messageRoutes(r)
+	}
 	if h.settings != nil {
 		r.Get("/internal/bot/v1/config", h.config)
 		r.Get("/internal/bot/v1/faq", h.faq)
