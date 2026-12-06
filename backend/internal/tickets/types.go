@@ -17,6 +17,7 @@ var (
 	ErrReopenNotAllowed    = errors.New("tickets: reopen not allowed")
 	ErrInvalidServiceToken = errors.New("tickets: invalid service token")
 	ErrCompanyInactive     = errors.New("tickets: company inactive")
+	ErrTransitionForbidden = errors.New("tickets: status transition forbidden")
 )
 
 type Client struct {
@@ -58,11 +59,19 @@ type Operator struct {
 }
 
 type StatusChange struct {
+	ID                            uuid.UUID
 	TicketID                      uuid.UUID
 	OldStatus, NewStatus, Trigger string
 	UserID                        uuid.UUID
 	CreatedAt                     time.Time
 	Comment                       *string
+}
+
+type SearchFilter struct {
+	TicketID, ClientID, OperatorID *uuid.UUID
+	Status                         string
+	CreatedFrom, CreatedTo         *time.Time
+	Limit, Offset                  int
 }
 
 type IntegrationEvent struct {

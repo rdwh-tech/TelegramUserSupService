@@ -10,7 +10,7 @@ COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt \
     && python -m pip check
 
-COPY main.py log_format.py database.py ./
+COPY main.py log_format.py database.py broker.py ./
 COPY alembic.ini ./
 COPY migrations/ migrations/
 

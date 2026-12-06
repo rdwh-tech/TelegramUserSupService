@@ -29,10 +29,12 @@ type fakeRepo struct {
 	idempotency    *IdempotencyResult
 	created        int
 	reopened       bool
+	waiting        bool
 	client         *Client
 	activeTicket   *Ticket
 	pendingRating  *Ticket
 	clientExisting bool
+	filter         SearchFilter
 }
 
 func (r *fakeRepo) LockOperator(_ context.Context, companyID, operatorID uuid.UUID) (Operator, error) {
@@ -50,6 +52,10 @@ func (r *fakeRepo) LockTicket(context.Context, uuid.UUID, uuid.UUID) (Ticket, er
 }
 func (r *fakeRepo) SaveAssignment(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, time.Time) error {
 	r.assigned = true
+	return nil
+}
+func (r *fakeRepo) SaveWaiting(context.Context, uuid.UUID, uuid.UUID, time.Time) error {
+	r.waiting = true
 	return nil
 }
 func (r *fakeRepo) AddStatusChange(_ context.Context, change StatusChange) error {
@@ -157,6 +163,13 @@ func (r *fakeRepo) ActiveForOperator(context.Context, uuid.UUID, uuid.UUID) (*Ti
 	return nil, nil
 }
 func (r *fakeRepo) ByID(context.Context, uuid.UUID, uuid.UUID) (Ticket, error) { return r.ticket, nil }
+func (r *fakeRepo) Search(_ context.Context, _ uuid.UUID, filter SearchFilter) ([]Ticket, error) {
+	r.filter = filter
+	return []Ticket{r.ticket}, nil
+}
+func (r *fakeRepo) StatusHistory(context.Context, uuid.UUID, uuid.UUID) ([]StatusChange, error) {
+	return r.history, nil
+}
 
 func TestQueueRestrictsRoleAndScopesTenant(t *testing.T) {
 	companyID := uuid.New()

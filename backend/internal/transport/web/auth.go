@@ -41,11 +41,14 @@ type StaffService interface {
 	Reject(context.Context, auth.Principal, uuid.UUID) error
 }
 type Handler struct {
-	auth      AuthService
-	companies CompanyService
-	staff     StaffService
-	tickets   TicketService
-	logger    *slog.Logger
+	auth       AuthService
+	companies  CompanyService
+	staff      StaffService
+	management StaffManagementService
+	tickets    TicketService
+	messages   MessageService
+	settings   SettingsService
+	logger     *slog.Logger
 }
 
 func NewHandler(a AuthService, c CompanyService, s StaffService, logger *slog.Logger) *Handler {
@@ -53,11 +56,21 @@ func NewHandler(a AuthService, c CompanyService, s StaffService, logger *slog.Lo
 }
 
 func NewHandlerWithTickets(a AuthService, c CompanyService, s StaffService, t TicketService, logger *slog.Logger) *Handler {
+	return NewHandlerWithSettings(a, c, s, t, nil, logger)
+}
+
+func NewHandlerWithSettings(a AuthService, c CompanyService, s StaffService, t TicketService, settings SettingsService, logger *slog.Logger) *Handler {
+	return NewHandlerWithManagement(a, c, s, t, settings, nil, logger)
+}
+
+func NewHandlerWithManagement(a AuthService, c CompanyService, s StaffService, t TicketService, settings SettingsService, management StaffManagementService, logger *slog.Logger) *Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{a, c, s, t, logger.With("layer", "handler", "component", "auth")}
+	return &Handler{auth: a, companies: c, staff: s, tickets: t, settings: settings, management: management, logger: logger.With("layer", "handler", "component", "auth")}
 }
+
+func (h *Handler) SetMessageService(service MessageService) { h.messages = service }
 
 type userResponse struct {
 	ID          uuid.UUID  `json:"id"`
@@ -98,6 +111,15 @@ func (h *Handler) Routes(r chi.Router) {
 		p.Post("/api/operator/invitations/{invitationId}/reject", h.reject)
 		if h.tickets != nil {
 			h.ticketRoutes(p)
+		}
+		if h.messages != nil {
+			h.messageRoutes(p)
+		}
+		if h.settings != nil {
+			h.settingsRoutes(p)
+		}
+		if h.management != nil {
+			h.staffManagementRoutes(p)
 		}
 	})
 	r.Get("/internal/auth/v1/session", h.internalSession)
@@ -331,6 +353,12 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, auth.ErrValidation):
 		status, code, message = 422, "VALIDATION_ERROR", "Request validation failed"
+	case errors.Is(err, companies.ErrSettingsValidation), errors.Is(err, companies.ErrTokenInvalid):
+		status, code, message = 422, "VALIDATION_ERROR", "Request validation failed"
+	case errors.Is(err, companies.ErrSettingsNotFound):
+		status, code, message = 404, "NOT_FOUND", "Resource not found"
+	case errors.Is(err, companies.ErrBotReplacementDeferred):
+		status, code, message = 409, "BOT_REPLACEMENT_DEFERRED", "Bot replacement is not available"
 	case errors.Is(err, auth.ErrLoginExists):
 		status, code, message = 409, "LOGIN_ALREADY_EXISTS", "Login is already in use"
 	case errors.Is(err, auth.ErrInvalidCredentials):
@@ -349,6 +377,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code, message = 409, "OPERATOR_ALREADY_ASSIGNED", "Operator is already assigned"
 	case errors.Is(err, auth.ErrInvitationNotFound):
 		status, code, message = 404, "INVITATION_NOT_FOUND", "Invitation not found"
+	case errors.Is(err, staff.ErrMemberNotFound):
+		status, code, message = 404, "STAFF_NOT_FOUND", "Staff member not found"
 	case errors.Is(err, auth.ErrInvitationNotPending):
 		status, code, message = 409, "INVITATION_NOT_PENDING", "Invitation is not pending"
 	}

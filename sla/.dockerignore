@@ -4,6 +4,7 @@
 !main.py
 !log_format.py
 !database.py
+!broker.py
 !alembic.ini
 !migrations/
 !migrations/versions/

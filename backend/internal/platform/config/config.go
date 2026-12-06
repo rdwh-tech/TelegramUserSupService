@@ -13,11 +13,12 @@ import (
 )
 
 type Config struct {
-	Db     DbConfig
-	Auth   AuthConfig
-	Rabbit RabbitConfig
-	Outbox OutboxConfig
-	Server HttpServerConfig
+	Db                    DbConfig
+	Auth                  AuthConfig
+	Rabbit                RabbitConfig
+	Outbox                OutboxConfig
+	Server                HttpServerConfig
+	AttachmentStoragePath string
 }
 
 type DbConfig struct {
@@ -238,6 +239,7 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("AUTH_JWT_AUDIENCE is required")
 	}
 	cfg := Config{
+		AttachmentStoragePath: value("ATTACHMENT_STORAGE_PATH", "./data/attachments"),
 		Db: DbConfig{
 			Dsn:             dsn,
 			ConnectTimeout:  connectTimeout,

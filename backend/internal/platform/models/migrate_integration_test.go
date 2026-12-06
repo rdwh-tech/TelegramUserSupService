@@ -204,6 +204,10 @@ func TestAPIOneSchemaUpgradesWithoutLosingData(t *testing.T) {
 	db := migrationTestDatabase(t)
 	createAPIOneSchema(t, db)
 	fixture := seedLegacyTicket(t, db)
+	unconfiguredCompanyID := uuid.New()
+	if err := db.Exec(`INSERT INTO companies(id, name) VALUES (?, 'Unconfigured company')`, unconfiguredCompanyID).Error; err != nil {
+		t.Fatal(err)
+	}
 	messageID := uuid.New()
 	if err := db.Exec(`INSERT INTO ticket_messages (id, ticket_id, sender_type, telegram_message_id, content, is_delivered)
 		VALUES (?, ?, 'client', 77, 'hello', true)`, messageID, fixture.ticketID).Error; err != nil {
@@ -220,6 +224,13 @@ func TestAPIOneSchemaUpgradesWithoutLosingData(t *testing.T) {
 	}
 	if tokenHash != wantHash {
 		t.Fatalf("token hash=%q, want %q", tokenHash, wantHash)
+	}
+	var configCount int64
+	if err := db.Raw(`SELECT count(*) FROM bot_configs WHERE company_id = ? AND bot_token_hash = '' AND is_connected = false`, unconfiguredCompanyID).Scan(&configCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if configCount != 1 {
+		t.Fatalf("backfilled bot configs=%d, want 1", configCount)
 	}
 	var delivery string
 	if err := db.Raw(`SELECT delivery_status FROM ticket_messages WHERE id = ?`, messageID).Scan(&delivery).Error; err != nil {
@@ -239,7 +250,7 @@ func TestAPIOneSchemaUpgradesWithoutLosingData(t *testing.T) {
 	if err := db.Raw(`SELECT version FROM schema_migrations ORDER BY version`).Scan(&versions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(versions) != "[1 2 3 4 5]" {
+	if fmt.Sprint(versions) != "[1 2 3 4 5 6 7]" {
 		t.Fatalf("migration versions=%v", versions)
 	}
 	var authAttemptsTable bool

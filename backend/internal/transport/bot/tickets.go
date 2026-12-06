@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/companies"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/tickets"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/transport/httpjson"
 )
@@ -25,18 +26,26 @@ type TicketService interface {
 }
 
 type Handler struct {
-	service TicketService
-	log     *slog.Logger
+	service  TicketService
+	messages MessageService
+	settings SettingsService
+	log      *slog.Logger
 }
 
+func (h *Handler) SetMessageService(service MessageService) { h.messages = service }
+
 func NewHandler(service TicketService, log *slog.Logger) *Handler {
+	return NewHandlerWithSettings(service, nil, log)
+}
+
+func NewHandlerWithSettings(service TicketService, settings SettingsService, log *slog.Logger) *Handler {
 	if service == nil {
 		return nil
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Handler{service: service, log: log.With("layer", "handler", "component", "bot_tickets")}
+	return &Handler{service: service, settings: settings, log: log.With("layer", "handler", "component", "bot")}
 }
 
 func (h *Handler) Routes(r chi.Router) {
@@ -44,6 +53,13 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Get("/internal/bot/v1/clients/{telegram_user_id}/context", h.clientContext)
 	r.Post("/internal/bot/v1/tickets", h.create)
 	r.Post("/internal/bot/v1/tickets/{ticket_id}/reopen", h.reopen)
+	if h.messages != nil {
+		h.messageRoutes(r)
+	}
+	if h.settings != nil {
+		r.Get("/internal/bot/v1/config", h.config)
+		r.Get("/internal/bot/v1/faq", h.faq)
+	}
 }
 
 func telegramUserID(r *http.Request) (int64, error) {
@@ -193,6 +209,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code, message = http.StatusForbidden, "COMPANY_INACTIVE", "Company is inactive"
 	case errors.Is(err, tickets.ErrValidation):
 		status, code, message = http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Request validation failed"
+	case errors.Is(err, companies.ErrSettingsNotFound):
+		status, code, message = http.StatusForbidden, "ACCESS_DENIED", "Access denied"
 	case errors.Is(err, tickets.ErrClientActive):
 		status, code, message = http.StatusConflict, "CLIENT_ACTIVE_TICKET_EXISTS", "Client already has an active ticket"
 		var active *tickets.ClientActiveError

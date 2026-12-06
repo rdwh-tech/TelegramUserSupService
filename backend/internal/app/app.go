@@ -6,13 +6,16 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/companies"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/messages"
 	platformamqp "github.com/rdwh-tech/TelegramUserSupService/internal/platform/amqp"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/config"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/database"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/outbox"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/storage"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/staff"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/tickets"
 	bottransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/bot"
@@ -95,6 +98,10 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		if initErr != nil {
 			return errors.New("initialize staff service")
 		}
+		managementService, initErr := staff.NewManagementService(staffRepo, logger)
+		if initErr != nil {
+			return errors.New("initialize staff management service")
+		}
 		ticketRepo, initErr := tickets.NewPostgresRepository(db.DB, logger)
 		if initErr != nil {
 			return errors.New("initialize tickets repository")
@@ -103,8 +110,36 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		if initErr != nil {
 			return errors.New("initialize tickets service")
 		}
-		authHandler = webtransport.NewHandlerWithTickets(authService, companyService, staffService, ticketService, logger)
-		botHandler = bottransport.NewHandler(ticketService, logger)
+		messageRepo, initErr := messages.NewPostgresRepository(db.DB, logger)
+		if initErr != nil {
+			return errors.New("initialize messages repository")
+		}
+		messageService, initErr := messages.NewService(messageRepo, logger)
+		if initErr != nil {
+			return errors.New("initialize messages service")
+		}
+		fileStore, initErr := storage.NewLocal(cfg.AttachmentStoragePath)
+		if initErr != nil {
+			return errors.New("initialize attachment storage")
+		}
+		messageService.SetFileStore(fileStore)
+		verifier, initErr := companies.NewTelegramVerifier(&http.Client{Timeout: 5 * time.Second}, "https://api.telegram.org", logger)
+		if initErr != nil {
+			return errors.New("initialize Telegram verifier")
+		}
+		settingsService, initErr := companies.NewSettingsService(companyRepo, verifier, cfg.Auth.Secret, logger)
+		if initErr != nil {
+			return errors.New("initialize company settings service")
+		}
+		fileSource, initErr := messages.NewTelegramFileSource(settingsService, &http.Client{Timeout: 15 * time.Second}, "https://api.telegram.org")
+		if initErr != nil {
+			return errors.New("initialize Telegram file source")
+		}
+		messageService.SetClientFileSource(fileSource)
+		authHandler = webtransport.NewHandlerWithManagement(authService, companyService, staffService, ticketService, settingsService, managementService, logger)
+		botHandler = bottransport.NewHandlerWithSettings(ticketService, settingsService, logger)
+		authHandler.SetMessageService(messageService)
+		botHandler.SetMessageService(messageService)
 	}
 
 	listener, err := net.Listen("tcp", cfg.Server.HTTPAddr)

@@ -86,6 +86,7 @@ services:
       OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-5}
       OUTBOX_RETRY_BASE: ${OUTBOX_RETRY_BASE:-1s}
       OUTBOX_RETRY_MAX: ${OUTBOX_RETRY_MAX:-30s}
+      ATTACHMENT_STORAGE_PATH: /var/lib/support/attachments
     expose:
       - "8080"
     volumes:
