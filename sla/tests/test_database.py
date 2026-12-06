@@ -4,6 +4,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -780,6 +781,374 @@ def test_status_change_does_not_update_another_company_or_create_missing_ticket(
                 assert await connection.scalar(text("""
                     SELECT status FROM analytics.ticket_state WHERE ticket_id = :ticket_id
                 """), {"ticket_id": ticket_id}) == "new"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_event_once_commits_changes_and_skips_duplicate(migrated_database_dsn: str) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id, ticket_id = uuid4(), uuid4(), uuid4()
+
+        async def apply_event(connection: AsyncConnection) -> None:
+            await insert_ticket_state(connection, company_id, datetime.now(UTC), ticket_id=ticket_id)
+
+        async def unexpected_handler(_connection: AsyncConnection) -> None:
+            pytest.fail("the duplicate event called the handler again")
+
+        try:
+            assert await process_event_once(engine, event_id, company_id, apply_event) is True
+            assert await process_event_once(engine, event_id, company_id, unexpected_handler) is False
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(
+                    text("SELECT ticket_id FROM analytics.ticket_state WHERE ticket_id = :ticket_id"),
+                    {"ticket_id": ticket_id},
+                ) == ticket_id
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_event_once_rolls_back_handler_changes_and_can_retry(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id, ticket_id = uuid4(), uuid4(), uuid4()
+
+        async def apply_event(connection: AsyncConnection) -> None:
+            await insert_ticket_state(connection, company_id, datetime.now(UTC), ticket_id=ticket_id)
+
+        async def failing_handler(connection: AsyncConnection) -> None:
+            await apply_event(connection)
+            raise ValueError("handler failed")
+
+        try:
+            with pytest.raises(ValueError, match="handler failed"):
+                await process_event_once(engine, event_id, company_id, failing_handler)
+
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(
+                    text("SELECT event_id FROM analytics.processed_events WHERE event_id = :event_id"),
+                    {"event_id": event_id},
+                ) is None
+                assert await connection.scalar(
+                    text("SELECT ticket_id FROM analytics.ticket_state WHERE ticket_id = :ticket_id"),
+                    {"ticket_id": ticket_id},
+                ) is None
+
+            assert await process_event_once(engine, event_id, company_id, apply_event) is True
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_event_once_applies_one_of_two_concurrent_deliveries(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        handler_entered = asyncio.Event()
+        second_started = asyncio.Event()
+        handler_calls = 0
+
+        async def apply_event(_connection: AsyncConnection) -> None:
+            nonlocal handler_calls
+            handler_calls += 1
+            handler_entered.set()
+            await second_started.wait()
+
+        async def process_second_delivery() -> bool:
+            await handler_entered.wait()
+            second_started.set()
+            return await process_event_once(engine, event_id, company_id, apply_event)
+
+        try:
+            async with asyncio.timeout(5):
+                async with asyncio.TaskGroup() as deliveries:
+                    first = deliveries.create_task(
+                        process_event_once(engine, event_id, company_id, apply_event)
+                    )
+                    second = deliveries.create_task(process_second_delivery())
+            assert first.result() is True
+            assert second.result() is False
+            assert handler_calls == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_delivery_acknowledges_after_the_transaction_commits(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id, ticket_id = uuid4(), uuid4(), uuid4()
+
+        async def apply_event(connection: AsyncConnection) -> None:
+            await insert_ticket_state(connection, company_id, datetime.now(UTC), ticket_id=ticket_id)
+
+        async def check_committed_rows() -> None:
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(
+                    text("SELECT event_id FROM analytics.processed_events WHERE event_id = :event_id"),
+                    {"event_id": event_id},
+                ) == event_id
+                assert await connection.scalar(
+                    text("SELECT ticket_id FROM analytics.ticket_state WHERE ticket_id = :ticket_id"),
+                    {"ticket_id": ticket_id},
+                ) == ticket_id
+
+        acknowledge = AsyncMock(side_effect=check_committed_rows)
+
+        try:
+            assert await process_delivery(
+                engine, event_id, company_id, apply_event, acknowledge=acknowledge
+            ) is True
+            acknowledge.assert_awaited_once_with()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_delivery_acknowledges_a_duplicate_without_running_the_handler(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        apply_event = AsyncMock()
+        first_acknowledge = AsyncMock()
+        duplicate_acknowledge = AsyncMock()
+
+        try:
+            assert await process_delivery(
+                engine, event_id, company_id, apply_event, acknowledge=first_acknowledge
+            ) is True
+            assert await process_delivery(
+                engine, event_id, company_id, apply_event, acknowledge=duplicate_acknowledge
+            ) is False
+            apply_event.assert_awaited_once()
+            first_acknowledge.assert_awaited_once_with()
+            duplicate_acknowledge.assert_awaited_once_with()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_delivery_does_not_acknowledge_a_failed_handler(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        failing_handler = AsyncMock(side_effect=ValueError("handler failed"))
+        acknowledge = AsyncMock()
+
+        try:
+            with pytest.raises(ValueError, match="handler failed"):
+                await process_delivery(
+                    engine, event_id, company_id, failing_handler, acknowledge=acknowledge
+                )
+            failing_handler.assert_awaited_once()
+            acknowledge.assert_not_called()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_process_delivery_does_not_reapply_after_acknowledgement_fails(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        apply_event = AsyncMock()
+        failing_acknowledge = AsyncMock(side_effect=ConnectionError("ack failed"))
+        retry_acknowledge = AsyncMock()
+
+        try:
+            with pytest.raises(ConnectionError, match="ack failed"):
+                await process_delivery(
+                    engine, event_id, company_id, apply_event, acknowledge=failing_acknowledge
+                )
+            assert await process_delivery(
+                engine, event_id, company_id, apply_event, acknowledge=retry_acknowledge
+            ) is False
+            apply_event.assert_awaited_once()
+            failing_acknowledge.assert_awaited_once_with()
+            retry_acknowledge.assert_awaited_once_with()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+@pytest.fixture
+def consumer_broker_url() -> str:
+    url = os.environ.get("SLA_TEST_AMQP_URL")
+    if not url:
+        pytest.skip("SLA_TEST_AMQP_URL must point to a dedicated RabbitMQ test broker")
+    return url
+
+
+def test_consumer_acknowledges_duplicate_deliveries_without_applying_them_again(
+    migrated_database_dsn: str, consumer_broker_url: str,
+) -> None:
+    aio_pika = pytest.importorskip("aio_pika")
+
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        apply_event = AsyncMock()
+        outcomes = []
+        all_deliveries_processed = asyncio.Event()
+
+        async def dispatch(message) -> None:
+            assert message.body == b"test event"
+            outcomes.append(await process_delivery(
+                engine, event_id, company_id, apply_event, acknowledge=message.ack
+            ))
+            if len(outcomes) == 2:
+                all_deliveries_processed.set()
+
+        try:
+            async with asyncio.timeout(10):
+                async with await aio_pika.connect_robust(consumer_broker_url) as connection:
+                    publish_channel = await connection.channel()
+                    queue = await publish_channel.declare_queue(exclusive=True)
+                    for _ in range(2):
+                        await publish_channel.default_exchange.publish(
+                            aio_pika.Message(b"test event"), routing_key=queue.name
+                        )
+
+                    async with asyncio.TaskGroup() as listeners:
+                        listener = listeners.create_task(
+                            consume_deliveries(connection, queue.name, dispatch, prefetch_count=1)
+                        )
+                        await all_deliveries_processed.wait()
+                        listener.cancel()
+
+                    assert await queue.get(fail=False) is None
+            assert outcomes == [True, False]
+            apply_event.assert_awaited_once()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_consumer_channel_releases_unacknowledged_delivery_after_a_failure(
+    migrated_database_dsn: str, consumer_broker_url: str,
+) -> None:
+    aio_pika = pytest.importorskip("aio_pika")
+
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id = uuid4(), uuid4()
+        failing_handler = AsyncMock(side_effect=ValueError("handler failed"))
+
+        async def dispatch(message) -> None:
+            await process_delivery(
+                engine, event_id, company_id, failing_handler, acknowledge=message.ack
+            )
+
+        try:
+            async with asyncio.timeout(10):
+                async with await aio_pika.connect_robust(consumer_broker_url) as connection:
+                    publish_channel = await connection.channel()
+                    queue = await publish_channel.declare_queue(exclusive=True)
+                    await publish_channel.default_exchange.publish(
+                        aio_pika.Message(b"test failure"), routing_key=queue.name
+                    )
+
+                    with pytest.raises(ValueError, match="handler failed"):
+                        await consume_deliveries(connection, queue.name, dispatch)
+
+                    message = await queue.get(timeout=5)
+                    assert message.redelivered
+                    assert message.body == b"test failure"
+                    apply_event = AsyncMock()
+                    assert await process_delivery(
+                        engine, event_id, company_id, apply_event, acknowledge=message.ack
+                    ) is True
+                    apply_event.assert_awaited_once()
+                    assert await queue.get(fail=False) is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_consumer_pipeline_applies_an_event_once_and_routes_invalid_json_to_dlq(
+    migrated_database_dsn: str, consumer_broker_url: str,
+) -> None:
+    aio_pika = pytest.importorskip("aio_pika")
+
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id, event_id, ticket_id = uuid4(), uuid4(), uuid4()
+        applied = 0
+
+        async def apply_event(connection: AsyncConnection, envelope: EventEnvelope) -> None:
+            nonlocal applied
+            applied += 1
+            assert envelope.event_id == event_id
+            assert envelope.company_id == company_id
+            await insert_ticket_state(connection, company_id, datetime.now(UTC), ticket_id=ticket_id)
+
+        decode = partial(decode_event, handlers={"ticket.created": apply_event})
+
+        try:
+            async with asyncio.timeout(10):
+                async with await aio_pika.connect_robust(consumer_broker_url) as connection:
+                    publish_channel = await connection.channel()
+                    queue = await publish_channel.declare_queue(
+                        f"sla-pipeline-test-{uuid4()}", exclusive=True
+                    )
+                    dead_letters = await publish_channel.declare_queue(f"{queue.name}.dlq", exclusive=True)
+                    envelope = {
+                        "event_id": str(event_id),
+                        "event_type": "ticket.created",
+                        "schema_version": 1,
+                        "occurred_at": "2026-12-03T10:15:30Z",
+                        "company_id": str(company_id),
+                        "correlation_id": str(uuid4()),
+                        "payload": {},
+                    }
+                    event = json.dumps(envelope).encode()
+                    unsupported = json.dumps({**envelope, "schema_version": 2}).encode()
+                    for body in (event, event, b"{", unsupported):
+                        await publish_channel.default_exchange.publish(
+                            aio_pika.Message(body), routing_key=queue.name
+                        )
+
+                    async with dead_letters.iterator() as rejected:
+                        async with asyncio.TaskGroup() as listeners:
+                            listener = listeners.create_task(
+                                consume_events(connection, queue.name, engine, decode, prefetch_count=1)
+                            )
+                            for rejected_body in (b"{", unsupported):
+                                message = await anext(rejected)
+                                assert message.body == rejected_body
+                                await message.ack()
+                            listener.cancel()
+
+            assert applied == 1
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(
+                    text("SELECT ticket_id FROM analytics.ticket_state WHERE ticket_id = :ticket_id"),
+                    {"ticket_id": ticket_id},
+                ) == ticket_id
         finally:
             await engine.dispose()
 
