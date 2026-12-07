@@ -16,6 +16,7 @@ import (
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/database"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/outbox"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/storage"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/realtime"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/staff"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/tickets"
 	bottransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/bot"
@@ -39,6 +40,8 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}()
 	var authHandler *webtransport.Handler
 	var botHandler *bottransport.Handler
+	var realtimeHub *realtime.Hub
+	var realtimeProcessor *realtime.Processor
 	if cfg.Auth.Secret != "" {
 		authCfg := auth.DefaultConfig(cfg.Auth.Secret)
 		if cfg.Auth.JWTIssuer != "" {
@@ -140,16 +143,35 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		botHandler = bottransport.NewHandlerWithSettings(ticketService, settingsService, logger)
 		authHandler.SetMessageService(messageService)
 		botHandler.SetMessageService(messageService)
+		realtimeRepo, initErr := realtime.NewPostgresRepository(db.DB, logger)
+		if initErr != nil {
+			return errors.New("initialize realtime repository")
+		}
+		realtimeHub, initErr = realtime.NewHub(authService, realtimeRepo, logger)
+		if initErr != nil {
+			return errors.New("initialize websocket hub")
+		}
+		realtimeProcessor, initErr = realtime.NewProcessor(realtimeRepo, realtimeHub, logger)
+		if initErr != nil {
+			return errors.New("initialize realtime processor")
+		}
+	}
+	if realtimeHub != nil {
+		defer realtimeHub.Close()
 	}
 
 	listener, err := net.Listen("tcp", cfg.Server.HTTPAddr)
 	if err != nil {
 		return errors.New("listen: address unavailable")
 	}
+	var realtimeHandler http.Handler
+	if realtimeHub != nil {
+		realtimeHandler = realtimeHub
+	}
 	server := &http.Server{
-		Handler: NewRouterWithServices(func(readyCtx context.Context) error {
+		Handler: NewRouterWithRealtime(func(readyCtx context.Context) error {
 			return database.Ready(readyCtx, db)
-		}, cfg.Server.ReadinessTimeout, logger, authHandler, botHandler),
+		}, cfg.Server.ReadinessTimeout, logger, authHandler, botHandler, realtimeHandler),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout,
 		IdleTimeout:       cfg.Server.IdleTimeout,
 	}
@@ -157,6 +179,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var workerResult chan error
+	var consumerResult chan error
 	if cfg.Rabbit.URL != "" {
 		store, err := outbox.NewStore(db.DB)
 		if err != nil {
@@ -182,6 +205,15 @@ func Run(ctx context.Context, cfg *config.Config) error {
 			workerResult <- worker.Run(runCtx)
 			cancel()
 		}()
+		if realtimeProcessor != nil {
+			consumer, initErr := realtime.NewConsumer(cfg.Rabbit.URL, cfg.Rabbit.Exchange, realtimeProcessor, logger)
+			if initErr != nil {
+				_ = listener.Close()
+				return initErr
+			}
+			consumerResult = make(chan error, 1)
+			go func() { consumerResult <- consumer.Run(runCtx) }()
+		}
 	}
 
 	serveErr := serve(runCtx, server, listener, cfg.Server.ShutdownTimeout)
@@ -190,6 +222,11 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		workerErr := <-workerResult
 		if workerErr != nil {
 			return workerErr
+		}
+	}
+	if consumerResult != nil {
+		if consumerErr := <-consumerResult; consumerErr != nil {
+			return consumerErr
 		}
 	}
 	return serveErr
