@@ -3,6 +3,7 @@ package realtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -119,7 +120,10 @@ func (c *Consumer) consume(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-closed:
+		case brokerErr := <-closed:
+			if brokerErr != nil {
+				return fmt.Errorf("realtime: broker connection closed: %w", brokerErr)
+			}
 			return errors.New("realtime: broker connection closed")
 		case delivery, ok := <-deliveries:
 			if !ok {

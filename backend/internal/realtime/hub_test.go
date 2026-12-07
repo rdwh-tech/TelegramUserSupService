@@ -43,21 +43,25 @@ func TestHubAuthenticatesAndRevokesWebSocket(t *testing.T) {
 	defer server.Close()
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
 	_, response, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err == nil || response.StatusCode != http.StatusUnauthorized {
+	if err == nil || response == nil || response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("missing token: %v %v", response, err)
 	}
-	defer response.Body.Close()
+	if err := response.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	token := strings.Repeat("t", 40)
 	_, response, err = websocket.DefaultDialer.Dial(wsURL+"?token="+token+"&companyId="+uuid.NewString(), nil)
-	if err == nil || response.StatusCode != http.StatusForbidden {
+	if err == nil || response == nil || response.StatusCode != http.StatusForbidden {
 		t.Fatalf("wrong company: %v %v", response, err)
 	}
-	defer response.Body.Close()
+	if err := response.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL+"?token="+token+"&companyId="+companyID.String(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err = hub.Publish(context.Background(), Notification{Type: "chat.message_received", CompanyID: companyID,
 		TicketID: ticketID, Audience: "message", Payload: map[string]any{"ticketId": ticketID}}); err != nil {
 		t.Fatal(err)
@@ -119,7 +123,7 @@ func TestUnassignedOperatorReceivesOnlyPersonalInvitation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err = hub.Publish(context.Background(), Notification{Type: "operator.invited", CompanyID: companyID,
 		Audience: "personal", UserID: &userID, Payload: map[string]any{"companyId": companyID, "operatorId": userID}}); err != nil {
 		t.Fatal(err)
