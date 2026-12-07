@@ -31,6 +31,9 @@ var companySettingsSQL string
 //go:embed 0008_realtime_invitations.sql
 var realtimeInvitationsSQL string
 
+//go:embed 0009_broadcast_recipients.sql
+var broadcastRecipientsSQL string
+
 const (
 	baselineVersion = 1
 )
@@ -71,6 +74,7 @@ func Apply(db *gorm.DB) error {
 			{6, "bot_config_faq", botConfigFAQSQL},
 			{7, "company_settings", companySettingsSQL},
 			{8, "realtime_invitations", realtimeInvitationsSQL},
+			{9, "broadcast_recipients", broadcastRecipientsSQL},
 		}
 		for _, step := range steps {
 			var applied bool
