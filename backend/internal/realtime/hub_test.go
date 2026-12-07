@@ -2,6 +2,8 @@ package realtime
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,6 +31,33 @@ func (a *authStub) Authenticate(context.Context, string, bool) (auth.Principal, 
 	return a.principal, nil
 }
 func (a *authStub) Revoke() { a.mu.Lock(); a.revoked = true; a.mu.Unlock() }
+
+func waitForPeer(t *testing.T, hub *Hub, userID uuid.UUID) {
+	t.Helper()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		hub.mu.RLock()
+		found := false
+		for client := range hub.peers {
+			if client.userID == userID {
+				found = true
+				break
+			}
+		}
+		hub.mu.RUnlock()
+		if found {
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("WebSocket peer was not registered")
+		case <-ticker.C:
+		}
+	}
+}
 
 func TestHubAuthenticatesAndRevokesWebSocket(t *testing.T) {
 	companyID, ticketID, userID := uuid.New(), uuid.New(), uuid.New()
@@ -62,11 +91,12 @@ func TestHubAuthenticatesAndRevokesWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
+	waitForPeer(t, hub, userID)
 	if err = hub.Publish(context.Background(), Notification{Type: "chat.message_received", CompanyID: companyID,
 		TicketID: ticketID, Audience: "message", Payload: map[string]any{"ticketId": ticketID}}); err != nil {
 		t.Fatal(err)
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	_, body, err := conn.ReadMessage()
 	if err != nil || !strings.Contains(string(body), "chat.message_received") {
 		t.Fatalf("message: %s %v", body, err)
@@ -79,6 +109,10 @@ func TestHubAuthenticatesAndRevokesWebSocket(t *testing.T) {
 	_, _, err = conn.ReadMessage()
 	if err == nil {
 		t.Fatal("revoked session kept receiving")
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		t.Fatal("revoked session stayed open until read timeout")
 	}
 }
 
@@ -124,11 +158,12 @@ func TestUnassignedOperatorReceivesOnlyPersonalInvitation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
+	waitForPeer(t, hub, userID)
 	if err = hub.Publish(context.Background(), Notification{Type: "operator.invited", CompanyID: companyID,
 		Audience: "personal", UserID: &userID, Payload: map[string]any{"companyId": companyID, "operatorId": userID}}); err != nil {
 		t.Fatal(err)
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	_, body, err := conn.ReadMessage()
 	if err != nil || !strings.Contains(string(body), "operator.invited") {
 		t.Fatalf("invitation: %s %v", body, err)
