@@ -84,31 +84,64 @@ paths:
     post:
       operationId: rejectInvitation
       responses: { '204': { description: Rejected }, default: { $ref: '#/components/responses/Error' } }
+  /company/staff:
+    get: { operationId: listCompanyStaff, responses: { '200': { description: Company staff, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/StaffMember' } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /company/staff/invite:
+    post: { operationId: inviteCompanyStaff, requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code, role], properties: { code: { type: string }, role: { type: string, enum: [operator_l1, operator_l2] } } } } } }, responses: { '200': { description: Invitation prepared, content: { application/json: { schema: { type: object, required: [success], properties: { success: { type: boolean } } } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /company/staff/{staffId}:
+    parameters: [{ name: staffId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get: { operationId: getStaffMember, responses: { '200': { description: Staff member, content: { application/json: { schema: { $ref: '#/components/schemas/StaffMember' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: excludeStaffMember, responses: { '204': { description: Operator excluded }, default: { $ref: '#/components/responses/Error' } } }
+  /company/staff/{staffId}/role:
+    parameters: [{ name: staffId, in: path, required: true, schema: { type: string, format: uuid } }]
+    patch: { operationId: updateStaffRole, requestBody: { required: true, content: { application/json: { schema: { type: object, required: [role], properties: { role: { type: string, enum: [operator_l1, operator_l2] } } } } } }, responses: { '200': { description: Updated staff member, content: { application/json: { schema: { $ref: '#/components/schemas/StaffMember' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /company/staff/{staffId}/block:
+    parameters: [{ name: staffId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post: { operationId: blockStaffMember, responses: { '200': { description: Blocked staff member, content: { application/json: { schema: { $ref: '#/components/schemas/StaffMember' } } } }, default: { $ref: '#/components/responses/Error' } } }
+    delete: { operationId: unblockStaffMember, responses: { '200': { description: Restored staff member, content: { application/json: { schema: { $ref: '#/components/schemas/StaffMember' } } } }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/queue/l1:
-    get: { operationId: listL1Queue, responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
+    get: { operationId: listL1Queue, description: Unassigned new L1 tickets in the user's company; admin and L1 operator only., responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/queue/l2:
-    get: { operationId: listL2Queue, responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
+    get: { operationId: listL2Queue, description: Unassigned escalated in-progress L2 tickets in the user's company; admin and L2 operator only., responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/my-active:
     get:
       operationId: getMyActiveTicket
       responses: { '200': { description: Ticket or null, content: { application/json: { schema: { $ref: '#/components/schemas/NullableTicket' } } } }, default: { $ref: '#/components/responses/Error' } }
+  /tickets/archive:
+    get:
+      operationId: listArchivedTickets
+      description: Closed tickets of the administrator's company, newest first. Supports ticketId, clientId, operatorId, createdFrom, createdTo, limit and offset query parameters.
+      responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } }
+  /tickets/search:
+    get:
+      operationId: searchTickets
+      description: Company administrator search. Supports ticketId, status, clientId, operatorId, createdFrom, createdTo, limit and offset query parameters.
+      responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } }
   /tickets/{ticketId}:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]
     get: { operationId: getTicket, responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } } }
+  /tickets/{ticketId}/history:
+    parameters: [{ $ref: '#/components/parameters/TicketID' }]
+    get: { operationId: getTicketStatusHistory, responses: { '200': { description: Chronological status history, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/TicketStatusChange' } } } } }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/{ticketId}/assign:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]
-    post: { operationId: assignTicket, responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } } }
+    post: { operationId: assignTicket, description: Assigns an unclaimed ticket to an available operator on the matching line and atomically records history and outbox events., responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/{ticketId}/escalate:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]
     post:
       operationId: escalateTicket
-      requestBody: { content: { application/json: { schema: { type: object, properties: { reason: { type: string } } } } } }
+      description: Assigned L1 operator moves the ticket to the unassigned L2 queue, updates the SLA cycle and publishes recipient-specific events.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { reason: { type: string, maxLength: 1000 } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } }
+  /tickets/{ticketId}/wait-client:
+    parameters: [{ $ref: '#/components/parameters/TicketID' }]
+    post: { operationId: waitForClient, description: Assigned operator moves an in-progress ticket to waiting_client and records the transition atomically., responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/{ticketId}/close:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]
     post:
       operationId: closeTicket
-      requestBody: { content: { application/json: { schema: { type: object, properties: { resolutionNotes: { type: string } } } } } }
+      description: Assigned operator closes the ticket and its SLA cycle, records the transition and publishes recipient-specific events.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { resolutionNotes: { type: string, maxLength: 2000 } } } } } }
       responses: { '200': { $ref: '#/components/responses/Ticket' }, default: { $ref: '#/components/responses/Error' } }
   /tickets/{ticketId}/messages:
     parameters: [{ $ref: '#/components/parameters/TicketID' }]
@@ -119,14 +152,23 @@ paths:
         required: true
         content:
           application/json: { schema: { type: object, required: [text], properties: { text: { type: string } } } }
-          multipart/form-data: { schema: { type: object, required: [text], properties: { text: { type: string }, files: { type: array, items: { type: string, format: binary } } } } }
+          multipart/form-data: { schema: { type: object, required: [text], properties: { text: { type: string, maxLength: 4000 }, files: { type: array, maxItems: 5, items: { type: string, format: binary } } } } }
       responses: { '201': { description: Pending message, content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } } }, default: { $ref: '#/components/responses/Error' } }
+  /attachments/{attachmentId}/file:
+    parameters: [{ name: attachmentId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      operationId: downloadMessageAttachment
+      description: Streams an attachment to the company administrator or currently assigned operator after checking ticket access.
+      responses:
+        '200': { description: Protected file stream, content: { '*/*': { schema: { type: string, format: binary } } } }
+        default: { $ref: '#/components/responses/Error' }
   /company/bot:
     get: { operationId: getCompanyBot, responses: { '200': { description: Bot configuration with masked token, content: { application/json: { schema: { $ref: '#/components/schemas/BotConfig' } } } }, default: { $ref: '#/components/responses/Error' } } }
     put:
       operationId: updateCompanyBot
+      description: First bot connection verifies the Telegram token and stores it encrypted. Replacing a connected bot is deferred and returns BOT_REPLACEMENT_DEFERRED.
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UpdateBotConfig' } } } }
-      responses: { '200': { description: Bot configuration, content: { application/json: { schema: { $ref: '#/components/schemas/BotConfig' } } } }, default: { $ref: '#/components/responses/Error' } }
+      responses: { '200': { description: Bot configuration, content: { application/json: { schema: { $ref: '#/components/schemas/BotConfig' } } } }, '409': { $ref: '#/components/responses/Error' }, default: { $ref: '#/components/responses/Error' } }
   /company/schedule:
     get: { operationId: getCompanySchedule, responses: { '200': { description: Seven days, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DaySchedule' }, minItems: 7, maxItems: 7 } } } }, default: { $ref: '#/components/responses/Error' } } }
     put:
@@ -220,6 +262,7 @@ components:
         closedAt: { type: string, format: date-time, nullable: true }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        slaStatus: { type: string, enum: [ok, warning, breached, paused], nullable: true, description: Null until analytics calculates SLA. }
         sla: { $ref: '#/components/schemas/TicketSLA' }
     NullableTicket:
       oneOf:
@@ -240,6 +283,8 @@ components:
         frt: { $ref: '#/components/schemas/SLATimerInfo' }
         ttr: { $ref: '#/components/schemas/SLATimerInfo' }
     Message: { type: object, required: [id, ticketId, senderType, text, isDelivered, createdAt], properties: { id: { type: string, format: uuid }, ticketId: { type: string, format: uuid }, senderType: { type: string, enum: [client, operator, system] }, senderUserId: { type: string, format: uuid, nullable: true }, senderName: { type: string, nullable: true }, text: { type: string }, attachments: { type: array, items: { $ref: '#/components/schemas/Attachment' } }, isDelivered: { type: boolean }, createdAt: { type: string, format: date-time } } }
+    TicketStatusChange: { type: object, required: [id, ticketId, newStatus, triggerType, createdAt], properties: { id: { type: string, format: uuid }, ticketId: { type: string, format: uuid }, oldStatus: { type: string, nullable: true }, newStatus: { type: string }, changedByUserId: { type: string, format: uuid, nullable: true }, triggerType: { type: string }, comment: { type: string, nullable: true }, createdAt: { type: string, format: date-time } } }
+    StaffMember: { type: object, required: [id, login, fullName, role, isBlocked, createdAt], properties: { id: { type: string, format: uuid }, login: { type: string }, fullName: { type: string }, role: { type: string, enum: [admin, operator_l1, operator_l2] }, activeTicketId: { type: string, format: uuid, nullable: true }, activeTicketNumber: { type: integer, nullable: true }, isBlocked: { type: boolean }, createdAt: { type: string, format: date-time } } }
     Attachment: { type: object, required: [id, messageId, fileType, fileUrl, fileName, fileSizeBytes], properties: { id: { type: string, format: uuid }, messageId: { type: string, format: uuid }, fileType: { type: string, enum: [photo, document] }, fileUrl: { type: string }, fileName: { type: string }, fileSizeBytes: { type: integer } } }
     BotConfig: { type: object, required: [id, companyId, botToken, botUsername, welcomeMessage, isConnected, createdAt, updatedAt], properties: { id: { type: string, format: uuid }, companyId: { type: string, format: uuid }, botToken: { type: string, description: Masked value only }, botUsername: { type: string, nullable: true }, welcomeMessage: { type: string }, isConnected: { type: boolean }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time } } }
     UpdateBotConfig: { type: object, properties: { botToken: { type: string, format: password, writeOnly: true }, welcomeMessage: { type: string } } }

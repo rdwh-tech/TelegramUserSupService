@@ -6,14 +6,20 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/companies"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/messages"
 	platformamqp "github.com/rdwh-tech/TelegramUserSupService/internal/platform/amqp"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/config"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/database"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/outbox"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/storage"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/realtime"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/staff"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/tickets"
+	bottransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/bot"
 	webtransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/web"
 )
 
@@ -33,6 +39,9 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		}
 	}()
 	var authHandler *webtransport.Handler
+	var botHandler *bottransport.Handler
+	var realtimeHub *realtime.Hub
+	var realtimeProcessor *realtime.Processor
 	if cfg.Auth.Secret != "" {
 		authCfg := auth.DefaultConfig(cfg.Auth.Secret)
 		if cfg.Auth.JWTIssuer != "" {
@@ -92,17 +101,77 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		if initErr != nil {
 			return errors.New("initialize staff service")
 		}
-		authHandler = webtransport.NewHandler(authService, companyService, staffService, logger)
+		managementService, initErr := staff.NewManagementService(staffRepo, logger)
+		if initErr != nil {
+			return errors.New("initialize staff management service")
+		}
+		ticketRepo, initErr := tickets.NewPostgresRepository(db.DB, logger)
+		if initErr != nil {
+			return errors.New("initialize tickets repository")
+		}
+		ticketService, initErr := tickets.NewService(ticketRepo, logger)
+		if initErr != nil {
+			return errors.New("initialize tickets service")
+		}
+		messageRepo, initErr := messages.NewPostgresRepository(db.DB, logger)
+		if initErr != nil {
+			return errors.New("initialize messages repository")
+		}
+		messageService, initErr := messages.NewService(messageRepo, logger)
+		if initErr != nil {
+			return errors.New("initialize messages service")
+		}
+		fileStore, initErr := storage.NewLocal(cfg.AttachmentStoragePath)
+		if initErr != nil {
+			return errors.New("initialize attachment storage")
+		}
+		messageService.SetFileStore(fileStore)
+		verifier, initErr := companies.NewTelegramVerifier(&http.Client{Timeout: 5 * time.Second}, "https://api.telegram.org", logger)
+		if initErr != nil {
+			return errors.New("initialize Telegram verifier")
+		}
+		settingsService, initErr := companies.NewSettingsService(companyRepo, verifier, cfg.Auth.Secret, logger)
+		if initErr != nil {
+			return errors.New("initialize company settings service")
+		}
+		fileSource, initErr := messages.NewTelegramFileSource(settingsService, &http.Client{Timeout: 15 * time.Second}, "https://api.telegram.org")
+		if initErr != nil {
+			return errors.New("initialize Telegram file source")
+		}
+		messageService.SetClientFileSource(fileSource)
+		authHandler = webtransport.NewHandlerWithManagement(authService, companyService, staffService, ticketService, settingsService, managementService, logger)
+		botHandler = bottransport.NewHandlerWithSettings(ticketService, settingsService, logger)
+		authHandler.SetMessageService(messageService)
+		botHandler.SetMessageService(messageService)
+		realtimeRepo, initErr := realtime.NewPostgresRepository(db.DB, logger)
+		if initErr != nil {
+			return errors.New("initialize realtime repository")
+		}
+		realtimeHub, initErr = realtime.NewHub(authService, realtimeRepo, logger)
+		if initErr != nil {
+			return errors.New("initialize websocket hub")
+		}
+		realtimeProcessor, initErr = realtime.NewProcessor(realtimeRepo, realtimeHub, logger)
+		if initErr != nil {
+			return errors.New("initialize realtime processor")
+		}
+	}
+	if realtimeHub != nil {
+		defer realtimeHub.Close()
 	}
 
 	listener, err := net.Listen("tcp", cfg.Server.HTTPAddr)
 	if err != nil {
 		return errors.New("listen: address unavailable")
 	}
+	var realtimeHandler http.Handler
+	if realtimeHub != nil {
+		realtimeHandler = realtimeHub
+	}
 	server := &http.Server{
-		Handler: NewRouterWithAuth(func(readyCtx context.Context) error {
+		Handler: NewRouterWithRealtime(func(readyCtx context.Context) error {
 			return database.Ready(readyCtx, db)
-		}, cfg.Server.ReadinessTimeout, logger, authHandler),
+		}, cfg.Server.ReadinessTimeout, logger, authHandler, botHandler, realtimeHandler),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout,
 		IdleTimeout:       cfg.Server.IdleTimeout,
 	}
@@ -110,6 +179,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var workerResult chan error
+	var consumerResult chan error
 	if cfg.Rabbit.URL != "" {
 		store, err := outbox.NewStore(db.DB)
 		if err != nil {
@@ -135,6 +205,15 @@ func Run(ctx context.Context, cfg *config.Config) error {
 			workerResult <- worker.Run(runCtx)
 			cancel()
 		}()
+		if realtimeProcessor != nil {
+			consumer, initErr := realtime.NewConsumer(cfg.Rabbit.URL, cfg.Rabbit.Exchange, realtimeProcessor, logger)
+			if initErr != nil {
+				_ = listener.Close()
+				return initErr
+			}
+			consumerResult = make(chan error, 1)
+			go func() { consumerResult <- consumer.Run(runCtx) }()
+		}
 	}
 
 	serveErr := serve(runCtx, server, listener, cfg.Server.ShutdownTimeout)
@@ -143,6 +222,11 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		workerErr := <-workerResult
 		if workerErr != nil {
 			return workerErr
+		}
+	}
+	if consumerResult != nil {
+		if consumerErr := <-consumerResult; consumerErr != nil {
+			return consumerErr
 		}
 	}
 	return serveErr

@@ -333,6 +333,8 @@ func TestEventFixtures(t *testing.T) {
 		"analytics_company_schedule_updated.json":   "AnalyticsCompanyScheduleUpdated",
 		"api_sla_metrics_updated.json":              "APISLAMetricsUpdated",
 		"api_sla_breached.json":                     "APISLABreached",
+		"realtime_message_delivery_updated.json":    "RealtimeMessageDeliveryUpdated",
+		"realtime_operator_invited.json":            "RealtimeOperatorInvited",
 	}
 
 	decoded := map[string]map[string]any{}

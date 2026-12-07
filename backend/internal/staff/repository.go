@@ -55,6 +55,7 @@ type Repository interface {
 	ActiveCodeByValue(context.Context, string, time.Time) (ConnectionCode, error)
 	PendingForCompanyOperator(context.Context, uuid.UUID, uuid.UUID) (Invitation, error)
 	CreateInvitation(context.Context, Invitation, uuid.UUID, *string, time.Time) error
+	EmitInvitation(context.Context, Invitation) error
 	InvitationByID(context.Context, uuid.UUID) (Invitation, error)
 	ExpireInvalid(context.Context, uuid.UUID, time.Time) error
 	PendingList(context.Context, uuid.UUID) ([]Invitation, error)

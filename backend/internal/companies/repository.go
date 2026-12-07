@@ -22,6 +22,7 @@ type Repository interface {
 	AttachAdmin(context.Context, uuid.UUID, uuid.UUID, time.Time) error
 	CreateSchedule(context.Context, uuid.UUID, []ScheduleDay) error
 	CreateSLAPolicy(context.Context, uuid.UUID, SLAPolicy) error
+	CreateBotConfig(context.Context, uuid.UUID, time.Time) error
 	CreateCompanyAudit(context.Context, uuid.UUID, uuid.UUID, time.Time) error
 }
 type UserReader interface {

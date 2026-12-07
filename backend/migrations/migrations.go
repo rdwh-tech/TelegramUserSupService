@@ -16,6 +16,21 @@ var schemaAndOutboxSQL string
 //go:embed 0003_auth.sql
 var authSQL string
 
+//go:embed 0004_client_created_at.sql
+var clientCreatedAtSQL string
+
+//go:embed 0005_bot_service_tokens.sql
+var botServiceTokensSQL string
+
+//go:embed 0006_bot_config_faq.sql
+var botConfigFAQSQL string
+
+//go:embed 0007_company_settings.sql
+var companySettingsSQL string
+
+//go:embed 0008_realtime_invitations.sql
+var realtimeInvitationsSQL string
+
 const (
 	baselineVersion = 1
 )
@@ -51,6 +66,11 @@ func Apply(db *gorm.DB) error {
 		}{
 			{2, "api02_schema_and_outbox", schemaAndOutboxSQL},
 			{3, "api03_auth", authSQL},
+			{4, "tickets_client_created_at", clientCreatedAtSQL},
+			{5, "tickets_bot_service_tokens", botServiceTokensSQL},
+			{6, "bot_config_faq", botConfigFAQSQL},
+			{7, "company_settings", companySettingsSQL},
+			{8, "realtime_invitations", realtimeInvitationsSQL},
 		}
 		for _, step := range steps {
 			var applied bool

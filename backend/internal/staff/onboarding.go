@@ -166,6 +166,9 @@ func (s *Service) CreateInvitation(ctx context.Context, p auth.Principal, code s
 		if err := repo.CreateAudit(ctx, p.User.CompanyID, p.User.ID, AuditInvitationSent, now); err != nil {
 			return err
 		}
+		if err := repo.EmitInvitation(ctx, out); err != nil {
+			return err
+		}
 		out, err = repo.InvitationByID(ctx, out.ID)
 		created = true
 		return err

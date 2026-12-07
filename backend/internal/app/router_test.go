@@ -107,3 +107,13 @@ func TestRouterUsesDefaultLoggerWhenNoneProvided(t *testing.T) {
 		t.Fatalf("health status = %d, want 200", response.Code)
 	}
 }
+
+func TestRouterMountsRealtimeEndpoint(t *testing.T) {
+	router := NewRouterWithRealtime(nil, time.Second, testLogger(io.Discard), nil, nil,
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusSwitchingProtocols) }))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/ws", nil))
+	if response.Code != http.StatusSwitchingProtocols {
+		t.Fatalf("websocket route status = %d", response.Code)
+	}
+}
