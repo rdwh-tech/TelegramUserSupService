@@ -61,7 +61,7 @@ async def deliver_operator_message(*, bot: object, api: object, payload: dict, c
     files = []
     try:
         for attachment in attachments:
-            data, _mime_type, file_name = await api.download_attachment(
+            data, file_name, _mime_type = await api.download_attachment(
                 attachment["download_path"]
             )
             if not isinstance(data, bytes) or not data:
