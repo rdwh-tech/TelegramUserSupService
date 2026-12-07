@@ -1,7 +1,9 @@
+import json
 from uuid import UUID
 
 MAX_CAPTION = 1024
 MAX_TEXT = 4096
+DELIVERY_RESULT_TTL_SECONDS = 24 * 60 * 60
 
 class InvalidOperatorMessageError(ValueError):
     """Malformed message.operator payload."""
@@ -43,7 +45,15 @@ def _chunks(text: str):
     for start in range(0, len(text), MAX_TEXT):
         yield text[start : start + MAX_TEXT]
 
-async def deliver_operator_message(*, bot: object, api: object, payload: dict, chat_id: int) -> None:
+async def deliver_operator_message(
+    *,
+    bot: object,
+    api: object,
+    payload: dict,
+    chat_id: int,
+    redis: object | None = None,
+    company_id: str | None = None,
+) -> None:
     from aiogram.exceptions import (
         TelegramAPIError,
         TelegramBadRequest,
@@ -57,6 +67,29 @@ async def deliver_operator_message(*, bot: object, api: object, payload: dict, c
     from .api_client import ApiError, ApiUnavailableError
 
     message_id, content, attachments = _message_data(payload)
+
+    delivery_key = None
+    if redis is not None:
+        if not company_id:
+            raise ValueError("company_id is required for delivery deduplication")
+        delivery_key = f"bot:delivery:{company_id}:{message_id}"
+        cached_result = await redis.get(delivery_key)
+        if cached_result is not None:
+            result = json.loads(cached_result)
+            delivered = result.pop("delivered")
+            await api.report_delivery(message_id, delivered, **result)
+            return
+
+    async def report(delivered: bool, **kwargs) -> None:
+        # Save the terminal delivery result before reporting it to the API.
+        # A retry can then report the same result without sending again.
+        if delivery_key is not None:
+            await redis.set(
+                delivery_key,
+                json.dumps({"delivered": delivered, **kwargs}),
+                ex=DELIVERY_RESULT_TTL_SECONDS,
+            )
+        await api.report_delivery(message_id, delivered, **kwargs)
 
     files = []
     try:
@@ -73,8 +106,8 @@ async def deliver_operator_message(*, bot: object, api: object, payload: dict, c
     except ApiUnavailableError:
         raise
     except ApiError:
-        await api.report_delivery(
-            message_id, False, error_code="FILE_DOWNLOAD_FAILED", error="File download failed"
+        await report(
+            False, error_code="FILE_DOWNLOAD_FAILED", error="File download failed"
         )
         return
 
@@ -107,11 +140,7 @@ async def deliver_operator_message(*, bot: object, api: object, payload: dict, c
             error_code = "CHAT_NOT_FOUND"
         else:
             error_code = "TELEGRAM_ERROR"
-        await api.report_delivery(
-            message_id, False, error_code=error_code, error=str(exc)
-        )
+        await report(False, error_code=error_code, error=str(exc))
         return
 
-    await api.report_delivery(
-        message_id, True, telegram_message_id=last_telegram_id
-    )
+    await report(True, telegram_message_id=last_telegram_id)

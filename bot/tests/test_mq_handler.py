@@ -125,19 +125,32 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         event = self.event("message.operator")
         event.payload.update({"message_id": str(uuid4()), "content": "Hi", "attachments": []})
         api = Mock()
-        handler = BotEventHandler(bot=self.bot, fsm=self.fsm, api=api)
+        redis = Mock()
+        handler = BotEventHandler(bot=self.bot, fsm=self.fsm, api=api, redis=redis)
         with patch(
             "bot.services.mq_handler.deliver_operator_message", new_callable=AsyncMock
         ) as deliver:
             await handler(event)
         deliver.assert_awaited_once_with(
-            bot=self.bot, api=api, payload=event.payload, chat_id=123
+            bot=self.bot,
+            api=api,
+            payload=event.payload,
+            chat_id=123,
+            redis=redis,
+            company_id=event.company_id,
         )
 
     async def test_operator_event_requires_api(self):
         event = self.event("message.operator")
+        handler = BotEventHandler(bot=self.bot, fsm=self.fsm, redis=Mock())
         with self.assertRaises(RuntimeError):
-            await self.handler(event)
+            await handler(event)
+
+    async def test_operator_event_requires_redis(self):
+        event = self.event("message.operator")
+        handler = BotEventHandler(bot=self.bot, fsm=self.fsm, api=Mock())
+        with self.assertRaises(RuntimeError):
+            await handler(event)
 
     async def test_waiting_client_status_sends_notification(self):
         event = self.event("ticket.status_changed")
@@ -185,7 +198,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_config_updated_needs_api(self):
         with self.assertRaises(RuntimeError):
-            await self.handler(self.event("company.config_updated", payload={"changed": ["faq"]}))
+            await self.handler(self.event("company.config_updated"))
 
     async def test_bot_replaced_sets_flag_without_closing_session(self):
         event = self.event("company.bot_replaced", payload={
