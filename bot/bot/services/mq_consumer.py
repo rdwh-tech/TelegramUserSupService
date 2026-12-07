@@ -130,7 +130,7 @@ class EventConsumer:
         self.redis = redis
         self.handler = handler
 
-    async def process(self, channel: object, message: object) -> None:
+    async def process(self, channel: object, message: object) -> str | None:
         try:
             event = parse_event(message.body)
         except InvalidEventError:
@@ -154,6 +154,7 @@ class EventConsumer:
         if not claimed:
             if await self.redis.get(key) in (b"done", "done"):
                 await message.ack()
+                return event.event_type
             else:
                 await message.reject(requeue=True)
             return
@@ -176,6 +177,7 @@ class EventConsumer:
             return
 
         await message.ack()
+        return event.event_type
 
 
 async def start_mq_consumer(
@@ -210,7 +212,13 @@ async def start_mq_consumer(
                 logger.info("RabbitMQ consumer started for queue %s", queue_name)
                 async with queue.iterator() as iterator:
                     async for message in iterator:
-                        await consumer.process(channel, message)
+                        processed_event = await consumer.process(channel, message)
+                        if (
+                            processed_event == "company.bot_replaced"
+                            and getattr(handler, "replacement_requested", False)
+                        ):
+                            logger.info("Bot replacement event ACKed; closing MQ consumer")
+                            return
         except asyncio.CancelledError:
             raise
         except Exception:
