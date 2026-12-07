@@ -226,6 +226,9 @@ func TestRateAndDeliveryAreBoundToTicketAndIdempotent(t *testing.T) {
 	if err = s.Delivery(context.Background(), r.ticket.CompanyID, r.delivery.ID, true, nil, nil); err != nil || r.deliveries != 1 {
 		t.Fatalf("delivery: %v", err)
 	}
+	if len(r.events) != 2 || r.events[1].RoutingKey != "realtime.message.delivery_updated" {
+		t.Fatalf("delivery event: %+v", r.events)
+	}
 	r.delivery.DeliveryStatus = "delivered"
 	if err = s.Delivery(context.Background(), r.ticket.CompanyID, r.delivery.ID, true, nil, nil); err != nil || r.deliveries != 1 {
 		t.Fatalf("duplicate delivery: %v", err)
