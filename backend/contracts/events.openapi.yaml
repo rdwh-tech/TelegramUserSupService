@@ -353,3 +353,33 @@ components:
         breached_at: { $ref: '#/components/schemas/Timestamp' }
         assigned_operator_id: { type: string, format: uuid, nullable: true }
         escalation_level: { $ref: '#/components/schemas/Level' }
+    RealtimeMessageDeliveryUpdated:
+      allOf:
+        - { $ref: '#/components/schemas/EventEnvelope' }
+        - type: object
+          properties:
+            event_type: { type: string, enum: [message.delivery_updated] }
+            payload: { $ref: '#/components/schemas/RealtimeMessageDeliveryUpdatedPayload' }
+    RealtimeMessageDeliveryUpdatedPayload:
+      type: object
+      required: [ticket_id, message_id, delivery_status, updated_at]
+      properties:
+        ticket_id: { $ref: '#/components/schemas/UUID' }
+        message_id: { $ref: '#/components/schemas/UUID' }
+        delivery_status: { type: string, enum: [delivered, failed] }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+    RealtimeOperatorInvited:
+      allOf:
+        - { $ref: '#/components/schemas/EventEnvelope' }
+        - type: object
+          properties:
+            event_type: { type: string, enum: [operator.invited] }
+            payload: { $ref: '#/components/schemas/RealtimeOperatorInvitedPayload' }
+    RealtimeOperatorInvitedPayload:
+      type: object
+      required: [invitation_id, invited_user_id, company_id, created_at]
+      properties:
+        invitation_id: { $ref: '#/components/schemas/UUID' }
+        invited_user_id: { $ref: '#/components/schemas/UUID' }
+        company_id: { $ref: '#/components/schemas/UUID' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }

@@ -49,6 +49,7 @@ type Ticket struct {
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 	CurrentCycleNumber  int
+	SLAStatus           *string
 }
 
 type Operator struct {

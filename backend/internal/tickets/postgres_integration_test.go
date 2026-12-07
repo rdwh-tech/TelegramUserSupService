@@ -114,6 +114,32 @@ func TestPostgresRepositoryScopesQueueAndLoadsClient(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// An SLA warning takes priority over an older ticket with no analytics row.
+	laterClientID, laterTicketID := uuid.New(), uuid.New()
+	for _, statement := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO clients(id, company_id, telegram_user_id, telegram_chat_id) VALUES (?, ?, 7, 8)`, []any{laterClientID, companyID}},
+		{`INSERT INTO tickets(id, company_id, client_id, sla_policy_id, schedule_version_id, status, escalation_level) VALUES (?, ?, ?, ?, ?, 'new', 'l1')`, []any{laterTicketID, companyID, laterClientID, policyID, scheduleID}},
+		{`INSERT INTO ticket_sla_metrics(ticket_id, frt_deadline, ttr_deadline, sla_status) VALUES (?, now() + interval '1 hour', now() + interval '2 hours', 'warning')`, []any{laterTicketID}},
+	} {
+		if err := db.Exec(statement.sql, statement.args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.WithinCompany(context.Background(), companyID, func(tx Repository) error {
+		rows, e := tx.ListQueue(context.Background(), companyID, "l1")
+		if e != nil {
+			return e
+		}
+		if len(rows) != 2 || rows[0].ID != laterTicketID || rows[0].SLAStatus == nil || *rows[0].SLAStatus != "warning" || rows[1].ID != ticketID || rows[1].SLAStatus != nil {
+			t.Fatalf("SLA priority queue: %+v", rows)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	service, err := NewService(repo, nil)
 	if err != nil {
 		t.Fatal(err)

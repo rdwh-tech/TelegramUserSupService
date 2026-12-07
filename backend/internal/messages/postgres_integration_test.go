@@ -124,7 +124,7 @@ func TestPostgresMessageHistoryIsTenantScoped(t *testing.T) {
 		t.Fatalf("cross-tenant history: %v", err)
 	}
 	var events int64
-	if err = db.Table("outbox_events").Where("aggregate_id = ?", ticketID).Count(&events).Error; err != nil || events != 6 {
+	if err = db.Table("outbox_events").Where("aggregate_id = ?", ticketID).Count(&events).Error; err != nil || events != 7 {
 		t.Fatalf("outbox: %d %v", events, err)
 	}
 }

@@ -175,8 +175,10 @@ func (r *PostgresRepository) ListQueue(ctx context.Context, companyID uuid.UUID,
 	if line == "l2" {
 		status = "in_progress"
 	}
-	err := r.db.WithContext(ctx).Where("company_id = ? AND escalation_level = ? AND status = ? AND assigned_operator_id IS NULL", companyID, line, status).
-		Order("created_at, id").Find(&rows).Error
+	err := r.db.WithContext(ctx).Model(&models.Ticket{}).Select("tickets.*").
+		Joins("LEFT JOIN ticket_sla_metrics AS metrics ON metrics.ticket_id = tickets.id").
+		Where("tickets.company_id = ? AND tickets.escalation_level = ? AND tickets.status = ? AND tickets.assigned_operator_id IS NULL", companyID, line, status).
+		Order(`CASE metrics.sla_status WHEN 'breached' THEN 0 WHEN 'warning' THEN 1 WHEN 'ok' THEN 2 WHEN 'paused' THEN 3 ELSE 4 END, tickets.created_at, tickets.id`).Find(&rows).Error
 	if err != nil {
 		return nil, r.failure(ctx, "list queue", err)
 	}
@@ -246,7 +248,34 @@ func (r *PostgresRepository) withClients(ctx context.Context, rows []models.Tick
 			FirstResponseAt: row.FirstResponseAt, ClosedAt: row.ClosedAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, CurrentCycleNumber: row.CurrentCycleNumber,
 		})
 	}
+	if err := r.attachSLA(ctx, result); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+func (r *PostgresRepository) attachSLA(ctx context.Context, tickets []Ticket) error {
+	if len(tickets) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(tickets))
+	for _, ticket := range tickets {
+		ids = append(ids, ticket.ID)
+	}
+	var metrics []models.TicketSLAMetric
+	if err := r.db.WithContext(ctx).Where("ticket_id IN ?", ids).Find(&metrics).Error; err != nil {
+		return r.failure(ctx, "load ticket SLA", err)
+	}
+	byTicket := make(map[uuid.UUID]string, len(metrics))
+	for _, metric := range metrics {
+		byTicket[metric.TicketID] = string(metric.SLAStatus)
+	}
+	for i := range tickets {
+		if status, ok := byTicket[tickets[i].ID]; ok {
+			tickets[i].SLAStatus = &status
+		}
+	}
+	return nil
 }
 
 func (r *PostgresRepository) failure(ctx context.Context, operation string, err error) error {

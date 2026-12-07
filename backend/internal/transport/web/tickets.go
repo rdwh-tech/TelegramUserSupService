@@ -174,5 +174,6 @@ func ticketDTO(t tickets.Ticket) map[string]any {
 		"escalationReason": t.EscalationReason, "escalatedByUserId": t.EscalatedByUserID,
 		"escalatedAt": t.EscalatedAt, "firstResponseAt": t.FirstResponseAt, "closedAt": t.ClosedAt,
 		"createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt,
+		"slaStatus": t.SLAStatus,
 	}
 }

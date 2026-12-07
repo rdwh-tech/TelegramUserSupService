@@ -22,6 +22,10 @@ func NewRouterWithAuth(checkReady func(context.Context) error, readinessTimeout 
 }
 
 func NewRouterWithServices(checkReady func(context.Context) error, readinessTimeout time.Duration, logger *slog.Logger, authHandler *webtransport.Handler, botHandler *bottransport.Handler) http.Handler {
+	return NewRouterWithRealtime(checkReady, readinessTimeout, logger, authHandler, botHandler, nil)
+}
+
+func NewRouterWithRealtime(checkReady func(context.Context) error, readinessTimeout time.Duration, logger *slog.Logger, authHandler *webtransport.Handler, botHandler *bottransport.Handler, realtimeHandler http.Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(RequestID)
 	r.Use(AccessLog(logger))
@@ -53,6 +57,9 @@ func NewRouterWithServices(checkReady func(context.Context) error, readinessTime
 	}
 	if botHandler != nil {
 		botHandler.Routes(r)
+	}
+	if realtimeHandler != nil {
+		r.Handle("/ws", realtimeHandler)
 	}
 	return r
 }

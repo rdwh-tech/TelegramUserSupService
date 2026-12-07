@@ -2,6 +2,7 @@ package staff
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -99,6 +100,26 @@ func (r *PostgresRepository) CreateInvitation(ctx context.Context, i Invitation,
 	row := models.CompanyInvitation{ID: i.ID, CompanyID: i.CompanyID, OperatorID: i.OperatorID, InvitedByUserID: invitedBy, RoleToAssign: models.InvitationRole(i.RoleToAssign), Status: models.InvitationStatus(i.Status), ConnectionCodeUsed: code, CreatedAt: now, UpdatedAt: now}
 	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return r.fail(ctx, "create invitation", err)
+	}
+	return nil
+}
+
+func (r *PostgresRepository) EmitInvitation(ctx context.Context, invitation Invitation) error {
+	payload, err := json.Marshal(map[string]any{"invitation_id": invitation.ID, "invited_user_id": invitation.OperatorID,
+		"company_id": invitation.CompanyID, "created_at": invitation.CreatedAt})
+	if err != nil {
+		return err
+	}
+	correlationID, err := uuid.Parse(requestctx.RequestID(ctx))
+	if err != nil {
+		correlationID = uuid.New()
+	}
+	err = r.db.WithContext(ctx).Exec(`INSERT INTO outbox_events
+		(id, company_id, aggregate_type, aggregate_id, sequence, event_type, routing_key, correlation_id, payload, occurred_at)
+		VALUES (?, ?, 'invitation', ?, 1, 'operator.invited', 'realtime.operator.invited', ?, ?::jsonb, ?)`,
+		uuid.New(), invitation.CompanyID, invitation.ID, correlationID, string(payload), invitation.CreatedAt).Error
+	if err != nil {
+		return r.fail(ctx, "emit invitation", err)
 	}
 	return nil
 }

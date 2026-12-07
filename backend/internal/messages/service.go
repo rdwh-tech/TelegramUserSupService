@@ -387,7 +387,12 @@ func (s *Service) Delivery(ctx context.Context, companyID, messageID uuid.UUID, 
 		if delivered {
 			status, errorCode = "delivered", nil
 		}
-		if e = r.RecordDelivery(ctx, messageID, status, telegramMessageID, errorCode, s.now()); e != nil {
+		at := s.now()
+		if e = r.RecordDelivery(ctx, messageID, status, telegramMessageID, errorCode, at); e != nil {
+			return e
+		}
+		if e = s.emit(ctx, r, Ticket{ID: msg.TicketID, CompanyID: companyID}, "message.delivery_updated", "realtime.message.delivery_updated", at,
+			map[string]any{"ticket_id": msg.TicketID, "message_id": messageID, "delivery_status": status, "updated_at": at}); e != nil {
 			return e
 		}
 		s.log.Info("message delivery recorded", "request_id", requestctx.RequestID(ctx), "message_id", messageID, "status", status)
