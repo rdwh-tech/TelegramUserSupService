@@ -7,7 +7,8 @@ This directory is the machine-readable contract boundary for the support API. Th
 - `bot.openapi.yaml` — the 12 service-token-protected bot operations under `/internal/bot/v1`.
 - `session.openapi.yaml` — the internal analytics session check under `/internal/auth/v1/session`.
 - `web.openapi.yaml` — the camelCase public panel API under `/api`, including separate refresh-token exchange.
-- `events.openapi.yaml` — recipient-specific RabbitMQ payload schemas for eight bot events, eight analytics events, and two SLA events consumed by the API.
+- `events.openapi.yaml` — recipient-specific RabbitMQ payload schemas for bot, analytics, SLA, and realtime events.
+- `realtime.md` — WebSocket connection, notification, and delivery contract for the panel.
 - `testdata/` — complete examples with real UUID syntax; each example is validated against its recipient schema.
 
 Internal HTTP and RabbitMQ fields use snake_case. Public panel DTOs preserve the existing camelCase client shapes. All HTTP errors use `{ "error": { "code", "message", "details", "request_id" } }`.
