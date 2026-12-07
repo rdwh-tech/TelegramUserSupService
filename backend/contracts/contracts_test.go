@@ -312,6 +312,21 @@ func TestWebContractMatchesClientTypes(t *testing.T) {
 	}
 }
 
+func TestBroadcastWebContract(t *testing.T) {
+	doc := loadSpec(t, "web.openapi.yaml")
+	create := doc.Paths.Find("/broadcasts").Post
+	if create == nil || create.Parameters.GetByInAndName("header", "Idempotency-Key") == nil || create.Responses.Value("200") == nil || create.Responses.Value("201") == nil {
+		t.Fatal("broadcast creation must define an idempotency key and replay response")
+	}
+	schema := create.RequestBody.Value.Content.Get("application/json").Schema.Value
+	if schema.VisitJSON(map[string]any{}) == nil || schema.VisitJSON(map[string]any{"messageText": "Hello"}) != nil {
+		t.Fatal("broadcast message contract is invalid")
+	}
+	if doc.Paths.Find("/broadcasts/{campaignId}").Get == nil {
+		t.Fatal("broadcast status operation is missing")
+	}
+}
+
 func TestEventFixtures(t *testing.T) {
 	doc := loadSpec(t, "events.openapi.yaml")
 	fixtures := map[string]string{
