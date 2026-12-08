@@ -106,7 +106,7 @@ async def apply_ticket_escalation(connection: AsyncConnection, escalation: Ticke
     if first_response_at is not None and first_response_at < escalation.escalated_at:
         first_response_at = None
 
-    timing = _timer_fields(
+    timing = calculate_ticket_timing(
         ticket["schedule"], ticket["policy"][EscalationLevel.L2],
         frt_started_at=escalation.escalated_at,
         ttr_started_at=ticket["cycle_started_at"],
@@ -166,13 +166,13 @@ async def apply_ticket_creation(connection: AsyncConnection, creation: TicketCre
 def _initial_timing(
     saved_schedule: dict[str, Any], limits: dict[str, int], started_at: datetime
 ) -> dict[str, datetime | None]:
-    return _timer_fields(
+    return calculate_ticket_timing(
         saved_schedule, limits,
         frt_started_at=started_at, ttr_started_at=started_at, as_of=started_at,
     )
 
 
-def _timer_fields(
+def calculate_ticket_timing(
     saved_schedule: dict[str, Any], limits: dict[str, int],
     *, frt_started_at: datetime, ttr_started_at: datetime, as_of: datetime,
     first_response_at: datetime | None = None,
