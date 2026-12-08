@@ -122,3 +122,14 @@ async def restore_missing_ticket_state(
     })
     if inserted is not None and timing["frt_deadline"] is not None and timing["ttr_deadline"] is not None:
         await recalculate_ticket_metrics(connection, **identifiers, calculated_at=calculated_at)
+
+
+async def reconcile_ticket_state(
+    connection: AsyncConnection,
+    candidate: ReconciliationCandidate,
+    *,
+    company_id: UUID,
+    calculated_at: datetime,
+) -> None:
+    """Rebuild missing or stale SLA state from the authoritative current cycle."""
+    raise NotImplementedError
