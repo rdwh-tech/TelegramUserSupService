@@ -1,6 +1,8 @@
-from asyncio import Event
+import asyncio
+import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from math import isfinite
 from uuid import UUID
 
 from sqlalchemy import text
@@ -9,6 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from database import company_transaction
 from sla_math import warning_minutes
 from working_hours import WorkingSchedule, add_working_minutes
+
+
+logger = logging.getLogger(__name__)
 
 
 async def claim_due_tickets(
@@ -86,9 +91,23 @@ async def process_due_batch(
 
 async def run_deadline_scheduler(
     run_sweep: Callable[[datetime], Awaitable[None]],
-    stop: Event,
+    stop: asyncio.Event,
     *,
     interval_seconds: float = 15,
 ) -> None:
-    """Run deadline sweeps until the stop event is set."""
-    raise NotImplementedError
+    """Run sweeps without overlap and finish the active sweep on shutdown."""
+    if not isfinite(interval_seconds) or interval_seconds <= 0:
+        raise ValueError("interval_seconds must be finite and positive")
+
+    loop = asyncio.get_running_loop()
+    while not stop.is_set():
+        next_start = loop.time() + interval_seconds
+        try:
+            await run_sweep(datetime.now(UTC))
+        except Exception:
+            logger.exception("SLA deadline sweep failed")
+
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=max(0.0, next_start - loop.time()))
+        except TimeoutError:
+            continue
