@@ -1,9 +1,10 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 
 @dataclass(frozen=True)
@@ -53,3 +54,15 @@ async def find_tickets_to_reconcile(
         "limit": limit,
     })
     return [ReconciliationCandidate(ticket_id, updated_at) for ticket_id, updated_at in rows]
+
+
+async def reconcile_company(
+    engine: AsyncEngine,
+    *,
+    company_id: UUID,
+    through: datetime,
+    page_size: int,
+    restore_ticket: Callable[[AsyncConnection, ReconciliationCandidate], Awaitable[None]],
+) -> int:
+    """Restore one company's candidates and advance its checkpoint atomically."""
+    raise NotImplementedError

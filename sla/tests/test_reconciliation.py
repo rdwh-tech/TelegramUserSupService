@@ -7,9 +7,11 @@ import pytest
 import test_database
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database import company_transaction, create_db_engine
-from reconciliation import ReconciliationCandidate, find_tickets_to_reconcile
+from reconciliation import ReconciliationCandidate, find_tickets_to_reconcile, reconcile_company
 from test_database import insert_ticket_state
 
 database_dsn = test_database.database_dsn
@@ -97,3 +99,105 @@ def test_reconciliation_requires_a_positive_page_size(reconciliation_dsn: str, l
             await engine.dispose()
 
     asyncio.run(check())
+
+
+def test_reconcile_company_advances_its_checkpoint_after_all_pages(reconciliation_dsn: str) -> None:
+    async def check() -> None:
+        engine = create_db_engine(reconciliation_dsn)
+        company_id = UUID(int=300)
+        end = WATERMARK + 3 * MINUTE
+        seen = []
+
+        async def restore(connection: AsyncConnection, candidate: ReconciliationCandidate) -> None:
+            seen.append(candidate.ticket_id)
+            await insert_ticket_state(
+                connection, company_id, candidate.updated_at, ticket_id=candidate.ticket_id,
+            )
+
+        try:
+            assert await reconcile_company(
+                engine, company_id=company_id, through=end, page_size=1, restore_ticket=restore,
+            ) == 2
+            assert await reconcile_company(
+                engine, company_id=company_id, through=end, page_size=1, restore_ticket=restore,
+            ) == 0
+            assert await reconcile_company(
+                engine, company_id=company_id, through=WATERMARK, page_size=1, restore_ticket=restore,
+            ) == 0
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(text("""
+                    SELECT value FROM analytics.sync_state WHERE key = :key
+                """), {"key": f"tickets_watermark:{company_id}"}) == end
+            assert seen == [UUID(int=301), UUID(int=302)]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_reconcile_company_rolls_back_restoration_and_keeps_checkpoint_on_failure(
+    reconciliation_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(reconciliation_dsn)
+        company_id = UUID(int=400)
+        key = f"tickets_watermark:{company_id}"
+
+        async def restore(connection: AsyncConnection, candidate: ReconciliationCandidate) -> None:
+            if candidate.ticket_id == UUID(int=402):
+                raise InterruptedError("second page failed")
+            await insert_ticket_state(
+                connection, company_id, candidate.updated_at, ticket_id=candidate.ticket_id,
+            )
+
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                await connection.execute(text("""
+                    INSERT INTO analytics.sync_state (key, value) VALUES (:key, :value)
+                """), {"key": key, "value": WATERMARK})
+
+            with pytest.raises(InterruptedError, match="second page failed"):
+                await reconcile_company(
+                    engine, company_id=company_id, through=WATERMARK + 3 * MINUTE,
+                    page_size=1, restore_ticket=restore,
+                )
+
+            async with company_transaction(engine, company_id) as connection:
+                assert await connection.scalar(text("""
+                    SELECT value FROM analytics.sync_state WHERE key = :key
+                """), {"key": key}) == WATERMARK
+                assert await connection.scalar(text("""
+                    SELECT count(*) FROM analytics.ticket_state WHERE company_id = :company_id
+                """), {"company_id": company_id}) == 0
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_reconcile_company_skips_a_pass_when_another_worker_holds_the_lock(
+    reconciliation_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(reconciliation_dsn)
+        company_id = UUID(int=500)
+
+        async def unexpected(connection: AsyncConnection, candidate: ReconciliationCandidate) -> None:
+            pytest.fail("A concurrent worker must not handle a ticket in the same company")
+
+        async def restore(connection: AsyncConnection, candidate: ReconciliationCandidate) -> None:
+            assert candidate.ticket_id == UUID(int=501)
+            assert await reconcile_company(
+                engine, company_id=company_id, through=CHANGED_AT, page_size=1,
+                restore_ticket=unexpected,
+            ) == 0
+
+        try:
+            assert await reconcile_company(
+                engine, company_id=company_id, through=CHANGED_AT, page_size=1,
+                restore_ticket=restore,
+            ) == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(asyncio.wait_for(check(), timeout=10))
