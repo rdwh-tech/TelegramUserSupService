@@ -1,8 +1,9 @@
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from sla_math import warning_minutes
 from working_hours import WorkingSchedule, add_working_minutes
@@ -46,3 +47,15 @@ def next_timer_check(
     if breach_at is not None and breach_at > now:
         return breach_at
     return None
+
+
+async def process_due_batch(
+    engine: AsyncEngine,
+    *,
+    company_id: UUID,
+    now: datetime,
+    limit: int,
+    process_ticket: Callable[[AsyncConnection, UUID, datetime], Awaitable[datetime | None]],
+) -> int:
+    """Process due tickets and update their schedule within one company transaction."""
+    raise NotImplementedError
