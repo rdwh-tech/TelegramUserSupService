@@ -240,6 +240,7 @@ paths:
         '404':
           description: Campaign not found
           content: { application/json: { schema: { $ref: '#/components/schemas/CampaignNotFoundError' } } }
+        '422': { description: Invalid cursor or limit, content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /internal/bot/v1/broadcasts/{campaign_id}/progress:
@@ -260,6 +261,7 @@ paths:
         '404':
           description: Campaign not found
           content: { application/json: { schema: { $ref: '#/components/schemas/CampaignNotFoundError' } } }
+        '422': { description: Invalid cumulative progress, content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /internal/bot/v1/attachments/{attachment_id}/file:

@@ -218,6 +218,8 @@ func TestBotOperations(t *testing.T) {
 	assertCodes(doc.Paths.Find("/internal/bot/v1/config").Get, "503", "SERVICE_UNAVAILABLE")
 	assertCodes(doc.Paths.Find("/internal/bot/v1/broadcasts/{campaign_id}/recipients").Get, "404", "CAMPAIGN_NOT_FOUND")
 	assertCodes(doc.Paths.Find("/internal/bot/v1/broadcasts/{campaign_id}/progress").Post, "404", "CAMPAIGN_NOT_FOUND")
+	assertCodes(doc.Paths.Find("/internal/bot/v1/broadcasts/{campaign_id}/recipients").Get, "422", "VALIDATION_ERROR")
+	assertCodes(doc.Paths.Find("/internal/bot/v1/broadcasts/{campaign_id}/progress").Post, "422", "VALIDATION_ERROR")
 }
 
 func TestSessionResponses(t *testing.T) {
@@ -309,6 +311,21 @@ func TestWebContractMatchesClientTypes(t *testing.T) {
 	updateFAQ := doc.Paths.Find("/company/faqs/{faqId}").Put.RequestBody.Value.Content.Get("application/json").Schema.Value
 	if err := updateFAQ.VisitJSON(map[string]any{}); err != nil {
 		t.Fatalf("partial FAQ update rejected: %v", err)
+	}
+}
+
+func TestBroadcastWebContract(t *testing.T) {
+	doc := loadSpec(t, "web.openapi.yaml")
+	create := doc.Paths.Find("/broadcasts").Post
+	if create == nil || create.Parameters.GetByInAndName("header", "Idempotency-Key") == nil || create.Responses.Value("200") == nil || create.Responses.Value("201") == nil {
+		t.Fatal("broadcast creation must define an idempotency key and replay response")
+	}
+	schema := create.RequestBody.Value.Content.Get("application/json").Schema.Value
+	if schema.VisitJSON(map[string]any{}) == nil || schema.VisitJSON(map[string]any{"messageText": "Hello"}) != nil {
+		t.Fatal("broadcast message contract is invalid")
+	}
+	if doc.Paths.Find("/broadcasts/{campaignId}").Get == nil {
+		t.Fatal("broadcast status operation is missing")
 	}
 }
 

@@ -99,6 +99,29 @@ paths:
     parameters: [{ name: staffId, in: path, required: true, schema: { type: string, format: uuid } }]
     post: { operationId: blockStaffMember, responses: { '200': { description: Blocked staff member, content: { application/json: { schema: { $ref: '#/components/schemas/StaffMember' } } } }, default: { $ref: '#/components/responses/Error' } } }
     delete: { operationId: unblockStaffMember, responses: { '200': { description: Restored staff member, content: { application/json: { schema: { $ref: '#/components/schemas/StaffMember' } } } }, default: { $ref: '#/components/responses/Error' } } }
+  /broadcasts:
+    post:
+      operationId: createBroadcast
+      description: Administrator starts a campaign for a frozen snapshot of company clients. Retrying the same Idempotency-Key and message returns the same campaign.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CreateBroadcast' } } } }
+      responses:
+        '201': { description: Campaign started, content: { application/json: { schema: { $ref: '#/components/schemas/BroadcastCampaign' } } } }
+        '200': { description: Same campaign returned for a repeated request, content: { application/json: { schema: { $ref: '#/components/schemas/BroadcastCampaign' } } } }
+        '409': { description: Idempotency key reused for different content, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /broadcasts/{campaignId}:
+    parameters: [{ name: campaignId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      operationId: getBroadcast
+      description: Administrator reads the campaign state and cumulative delivery results.
+      responses:
+        '200': { description: Campaign state, content: { application/json: { schema: { $ref: '#/components/schemas/BroadcastCampaign' } } } }
+        default: { $ref: '#/components/responses/Error' }
   /tickets/queue/l1:
     get: { operationId: listL1Queue, description: Unassigned new L1 tickets in the user's company; admin and L1 operator only., responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } } }
   /tickets/queue/l2:
@@ -285,6 +308,21 @@ components:
     Message: { type: object, required: [id, ticketId, senderType, text, isDelivered, createdAt], properties: { id: { type: string, format: uuid }, ticketId: { type: string, format: uuid }, senderType: { type: string, enum: [client, operator, system] }, senderUserId: { type: string, format: uuid, nullable: true }, senderName: { type: string, nullable: true }, text: { type: string }, attachments: { type: array, items: { $ref: '#/components/schemas/Attachment' } }, isDelivered: { type: boolean }, createdAt: { type: string, format: date-time } } }
     TicketStatusChange: { type: object, required: [id, ticketId, newStatus, triggerType, createdAt], properties: { id: { type: string, format: uuid }, ticketId: { type: string, format: uuid }, oldStatus: { type: string, nullable: true }, newStatus: { type: string }, changedByUserId: { type: string, format: uuid, nullable: true }, triggerType: { type: string }, comment: { type: string, nullable: true }, createdAt: { type: string, format: date-time } } }
     StaffMember: { type: object, required: [id, login, fullName, role, isBlocked, createdAt], properties: { id: { type: string, format: uuid }, login: { type: string }, fullName: { type: string }, role: { type: string, enum: [admin, operator_l1, operator_l2] }, activeTicketId: { type: string, format: uuid, nullable: true }, activeTicketNumber: { type: integer, nullable: true }, isBlocked: { type: boolean }, createdAt: { type: string, format: date-time } } }
+    CreateBroadcast: { type: object, required: [messageText], additionalProperties: false, properties: { messageText: { type: string, minLength: 1, maxLength: 20000 } } }
+    BroadcastCampaign:
+      type: object
+      required: [id, companyId, messageText, status, totalRecipients, sentCount, failedCount, startedAt, completedAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        companyId: { type: string, format: uuid }
+        messageText: { type: string }
+        status: { type: string, enum: [in_progress, completed, failed] }
+        totalRecipients: { type: integer, minimum: 0 }
+        sentCount: { type: integer, minimum: 0 }
+        failedCount: { type: integer, minimum: 0 }
+        startedAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
     Attachment: { type: object, required: [id, messageId, fileType, fileUrl, fileName, fileSizeBytes], properties: { id: { type: string, format: uuid }, messageId: { type: string, format: uuid }, fileType: { type: string, enum: [photo, document] }, fileUrl: { type: string }, fileName: { type: string }, fileSizeBytes: { type: integer } } }
     BotConfig: { type: object, required: [id, companyId, botToken, botUsername, welcomeMessage, isConnected, createdAt, updatedAt], properties: { id: { type: string, format: uuid }, companyId: { type: string, format: uuid }, botToken: { type: string, description: Masked value only }, botUsername: { type: string, nullable: true }, welcomeMessage: { type: string }, isConnected: { type: boolean }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time } } }
     UpdateBotConfig: { type: object, properties: { botToken: { type: string, format: password, writeOnly: true }, welcomeMessage: { type: string } } }

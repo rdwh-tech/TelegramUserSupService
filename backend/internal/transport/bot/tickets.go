@@ -26,13 +26,15 @@ type TicketService interface {
 }
 
 type Handler struct {
-	service  TicketService
-	messages MessageService
-	settings SettingsService
-	log      *slog.Logger
+	service    TicketService
+	messages   MessageService
+	broadcasts BroadcastService
+	settings   SettingsService
+	log        *slog.Logger
 }
 
-func (h *Handler) SetMessageService(service MessageService) { h.messages = service }
+func (h *Handler) SetMessageService(service MessageService)     { h.messages = service }
+func (h *Handler) SetBroadcastService(service BroadcastService) { h.broadcasts = service }
 
 func NewHandler(service TicketService, log *slog.Logger) *Handler {
 	return NewHandlerWithSettings(service, nil, log)
@@ -55,6 +57,9 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Post("/internal/bot/v1/tickets/{ticket_id}/reopen", h.reopen)
 	if h.messages != nil {
 		h.messageRoutes(r)
+	}
+	if h.broadcasts != nil {
+		h.broadcastRoutes(r)
 	}
 	if h.settings != nil {
 		r.Get("/internal/bot/v1/config", h.config)

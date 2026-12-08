@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/broadcasts"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/companies"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/messages"
 	platformamqp "github.com/rdwh-tech/TelegramUserSupService/internal/platform/amqp"
@@ -121,6 +122,14 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		if initErr != nil {
 			return errors.New("initialize messages service")
 		}
+		broadcastRepo, initErr := broadcasts.NewPostgresRepository(db.DB, logger)
+		if initErr != nil {
+			return errors.New("initialize broadcast repository")
+		}
+		broadcastService, initErr := broadcasts.NewService(broadcastRepo, logger)
+		if initErr != nil {
+			return errors.New("initialize broadcast service")
+		}
 		fileStore, initErr := storage.NewLocal(cfg.AttachmentStoragePath)
 		if initErr != nil {
 			return errors.New("initialize attachment storage")
@@ -143,6 +152,8 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		botHandler = bottransport.NewHandlerWithSettings(ticketService, settingsService, logger)
 		authHandler.SetMessageService(messageService)
 		botHandler.SetMessageService(messageService)
+		authHandler.SetBroadcastService(broadcastService)
+		botHandler.SetBroadcastService(broadcastService)
 		realtimeRepo, initErr := realtime.NewPostgresRepository(db.DB, logger)
 		if initErr != nil {
 			return errors.New("initialize realtime repository")

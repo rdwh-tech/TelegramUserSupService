@@ -286,6 +286,7 @@ func MigrateDown(db *gorm.DB) error {
 		`DROP TABLE IF EXISTS company_schedule_versions CASCADE`,
 		`DROP TABLE IF EXISTS schema_migrations CASCADE`,
 		`DROP TABLE IF EXISTS audit_logs CASCADE`,
+		`DROP TABLE IF EXISTS broadcast_recipients CASCADE`,
 		`DROP TABLE IF EXISTS broadcast_campaigns CASCADE`,
 		`DROP TABLE IF EXISTS ticket_sla_metrics CASCADE`,
 		`DROP TABLE IF EXISTS ticket_ratings CASCADE`,
