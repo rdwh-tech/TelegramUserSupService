@@ -218,6 +218,8 @@ func TestBotOperations(t *testing.T) {
 	assertCodes(doc.Paths.Find("/internal/bot/v1/config").Get, "503", "SERVICE_UNAVAILABLE")
 	assertCodes(doc.Paths.Find("/internal/bot/v1/broadcasts/{campaign_id}/recipients").Get, "404", "CAMPAIGN_NOT_FOUND")
 	assertCodes(doc.Paths.Find("/internal/bot/v1/broadcasts/{campaign_id}/progress").Post, "404", "CAMPAIGN_NOT_FOUND")
+	assertCodes(doc.Paths.Find("/internal/bot/v1/broadcasts/{campaign_id}/recipients").Get, "422", "VALIDATION_ERROR")
+	assertCodes(doc.Paths.Find("/internal/bot/v1/broadcasts/{campaign_id}/progress").Post, "422", "VALIDATION_ERROR")
 }
 
 func TestSessionResponses(t *testing.T) {

@@ -106,6 +106,14 @@ func TestPostgresCampaignSnapshotProgressAndIsolation(t *testing.T) {
 	if err != nil || len(page.Items) != 2 || page.NextCursor != nil {
 		t.Fatalf("snapshot page: %+v %v", page, err)
 	}
+	firstPage, err := service.Recipients(context.Background(), companyID, campaign.ID, "", 1)
+	if err != nil || len(firstPage.Items) != 1 || firstPage.NextCursor == nil {
+		t.Fatalf("first cursor page: %+v %v", firstPage, err)
+	}
+	lastPage, err := service.Recipients(context.Background(), companyID, campaign.ID, *firstPage.NextCursor, 1)
+	if err != nil || len(lastPage.Items) != 1 || lastPage.NextCursor != nil || lastPage.Items[0].ClientID == firstPage.Items[0].ClientID {
+		t.Fatalf("last cursor page: %+v %v", lastPage, err)
+	}
 	for _, recipient := range page.Items {
 		if recipient.ClientID == firstID && recipient.TelegramChatID != 101 {
 			t.Fatalf("snapshot changed with client: %+v", recipient)
@@ -113,6 +121,9 @@ func TestPostgresCampaignSnapshotProgressAndIsolation(t *testing.T) {
 	}
 	if _, err = service.Recipients(context.Background(), otherID, campaign.ID, "", 500); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("other tenant read campaign: %v", err)
+	}
+	if err = service.Progress(context.Background(), otherID, campaign.ID, 1, 0, false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other tenant updated campaign: %v", err)
 	}
 	if err = database.WithinCompany(context.Background(), db, otherID, func(tx *gorm.DB) error {
 		return tx.Exec(`INSERT INTO broadcast_recipients(campaign_id, company_id, client_id, telegram_chat_id)
@@ -152,5 +163,50 @@ func TestPostgresCampaignSnapshotProgressAndIsolation(t *testing.T) {
 	}
 	if err = json.Unmarshal(events[0].Payload, &payload); err != nil || payload.Total != 2 {
 		t.Fatalf("event payload: %+v %v", payload, err)
+	}
+}
+
+func TestConcurrentCampaignCreationReusesRequestKey(t *testing.T) {
+	db := broadcastTestDB(t)
+	companyID, adminID, key := uuid.New(), uuid.New(), uuid.New()
+	if err := db.Exec(`INSERT INTO companies(id, name) VALUES (?, 'Concurrent')`, companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO users(id, company_id, login, password_hash, full_name, role)
+		VALUES (?, ?, 'concurrent-admin', 'unused', 'Admin', 'admin')`, adminID, companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo, err := NewPostgresRepository(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewService(repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal := admin(companyID)
+	principal.User.ID = adminID
+	type result struct {
+		campaign Campaign
+		created  bool
+		err      error
+	}
+	started := make(chan struct{})
+	results := make(chan result, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-started
+			campaign, created, err := service.Create(context.Background(), principal, key, "Only once")
+			results <- result{campaign, created, err}
+		}()
+	}
+	close(started)
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || first.campaign.ID != second.campaign.ID || first.created == second.created {
+		t.Fatalf("concurrent requests: %+v %+v", first, second)
+	}
+	var count int64
+	if err := db.Table("outbox_events").Where("aggregate_id = ? AND event_type = 'broadcast.requested'", first.campaign.ID).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("concurrent outbox events: %d %v", count, err)
 	}
 }
