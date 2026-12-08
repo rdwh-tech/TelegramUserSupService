@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from database import company_transaction
 from sla_math import warning_minutes
 from working_hours import WorkingSchedule, add_working_minutes
 
@@ -57,5 +58,26 @@ async def process_due_batch(
     limit: int,
     process_ticket: Callable[[AsyncConnection, UUID, datetime], Awaitable[datetime | None]],
 ) -> int:
-    """Process due tickets and update their schedule within one company transaction."""
-    raise NotImplementedError
+    """Process due tickets and update their schedule within one company transaction.
+
+    The handler uses this connection for its database writes and returns the
+    next future check, or None when the ticket no longer needs a scheduled check.
+    """
+    update_schedule = text("""
+        UPDATE analytics.ticket_state
+        SET next_check_at = :next_check_at
+        WHERE company_id = :company_id AND ticket_id = :ticket_id
+    """)
+    async with company_transaction(engine, company_id) as connection:
+        ticket_ids = await claim_due_tickets(
+            connection, company_id=company_id, now=now, limit=limit,
+        )
+        for ticket_id in ticket_ids:
+            next_check_at = await process_ticket(connection, ticket_id, now)
+            if next_check_at is not None and next_check_at <= now:
+                raise ValueError("next check must be after now")
+            await connection.execute(
+                update_schedule,
+                {"company_id": company_id, "ticket_id": ticket_id, "next_check_at": next_check_at},
+            )
+    return len(ticket_ids)
