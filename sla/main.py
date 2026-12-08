@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from background_workers import running_sla_workers
 from broker import declare_analytics_topology, rabbitmq_connection
 from database import analytics_transaction, create_db_engine
 from log_format import JsonFormatter
@@ -26,6 +27,7 @@ class Settings(BaseSettings):
     port: int = Field(default=8090, ge=1, le=65535)
     db_dsn: SecretStr | None = None
     amqp_url: SecretStr | None = None
+    background_enabled: bool = False
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -40,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 engine = create_db_engine(config.db_dsn.get_secret_value())
                 resources.push_async_callback(engine.dispose)
 
+            broker = None
             broker_channel = None
             if config.amqp_url is not None:
                 broker = await resources.enter_async_context(
@@ -48,6 +51,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 async with timeout(5):
                     broker_channel = await broker.channel()
                     await declare_analytics_topology(broker_channel)
+
+            if config.background_enabled and engine is not None and broker is not None:
+                await resources.enter_async_context(running_sla_workers(engine, broker))
 
             yield {"db_engine": engine, "broker_channel": broker_channel}
 
