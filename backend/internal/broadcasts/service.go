@@ -145,7 +145,8 @@ func (s *Service) Progress(ctx context.Context, companyID, campaignID uuid.UUID,
 	if companyID == uuid.Nil || campaignID == uuid.Nil || sent < 0 || failed < 0 {
 		return ErrValidation
 	}
-	return s.repo.WithinCompany(ctx, companyID, func(repo Repository) error {
+	recorded := false
+	err := s.repo.WithinCompany(ctx, companyID, func(repo Repository) error {
 		campaign, err := repo.Campaign(ctx, companyID, campaignID, true)
 		if err != nil {
 			return err
@@ -179,10 +180,14 @@ func (s *Service) Progress(ctx context.Context, companyID, campaignID uuid.UUID,
 		if err = repo.SaveProgress(ctx, companyID, campaignID, sent, failed, completedAt); err != nil {
 			return err
 		}
-		s.log.Info("broadcast progress recorded", "request_id", requestctx.RequestID(ctx), "campaign_id", campaignID,
-			"sent", sent, "failed", failed, "finished", finished)
+		recorded = true
 		return nil
 	})
+	if err == nil && recorded {
+		s.log.Info("broadcast progress recorded", "request_id", requestctx.RequestID(ctx), "campaign_id", campaignID,
+			"sent", sent, "failed", failed, "finished", finished)
+	}
+	return err
 }
 
 func encodeCursor(campaignID, clientID uuid.UUID) string {
