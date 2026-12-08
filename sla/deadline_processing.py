@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from deadline_scheduler import next_timer_check
 from event_publisher import build_sla_breached, enqueue_sla_events
 from metrics_persistence import read_ticket_timers, store_ticket_metrics
+from working_hours import next_working_start
 
 
 async def process_ticket_deadline(
@@ -70,4 +71,11 @@ async def process_ticket_deadline(
         checks.append(next_timer_check(
             timers.schedule, started_at=timers.frt_started_at, limit_minutes=timers.frt_limit_minutes, now=now,
         ))
-    return min((check for check in checks if check is not None), default=None)
+    next_check = min((check for check in checks if check is not None), default=None)
+    if next_check is None:
+        return None
+
+    shift_start = next_working_start(timers.schedule, now)
+    if shift_start is not None and now < shift_start < next_check:
+        return shift_start
+    return next_check
