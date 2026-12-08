@@ -1,3 +1,4 @@
+from asyncio import timeout
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
@@ -33,14 +34,23 @@ async def validate_session(
     client: httpx.AsyncClient, *, token: str, request_id: UUID,
 ) -> UserSession:
     """Validate a Bearer token through the main API."""
-    try:
-        response = await client.get(
-            "/internal/auth/v1/session",
-            headers={"Authorization": f"Bearer {token}", "X-Request-Id": str(request_id)},
-            follow_redirects=False,
-        )
-    except httpx.RequestError:
-        raise SessionServiceUnavailable("Session validation request failed") from None
+    response = None
+    for _ in range(2):
+        try:
+            async with timeout(2):
+                response = await client.get(
+                    "/internal/auth/v1/session",
+                    headers={"Authorization": f"Bearer {token}", "X-Request-Id": str(request_id)},
+                    follow_redirects=False, timeout=2,
+                )
+        except (httpx.RequestError, TimeoutError):
+            response = None
+        else:
+            if response.status_code < 500:
+                break
+
+    if response is None:
+        raise SessionServiceUnavailable("Session validation request failed")
 
     if response.status_code == 401:
         raise SessionUnauthorized("Session is not active")

@@ -8,7 +8,8 @@ from aio_pika.abc import AbstractRobustChannel
 from aio_pika.exceptions import AMQPError
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from pydantic import Field, SecretStr
+from httpx import AsyncClient
+from pydantic import AliasChoices, AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -18,23 +19,36 @@ from background_workers import running_sla_workers
 from broker import declare_analytics_topology, rabbitmq_connection
 from database import analytics_transaction, create_db_engine
 from log_format import JsonFormatter
+from session_cache import SessionCache
+from session_middleware import SessionMiddleware
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="SLA_")
+    model_config = SettingsConfigDict(env_prefix="SLA_", validate_by_name=True)
 
     host: str = "127.0.0.1"
     port: int = Field(default=8090, ge=1, le=65535)
     db_dsn: SecretStr | None = None
     amqp_url: SecretStr | None = None
     background_enabled: bool = False
+    api_base_url: AnyHttpUrl | None = Field(
+        default=None, validation_alias=AliasChoices("SLA_API_BASE_URL", "API_BASE_URL"),
+    )
+    auth_cache_ttl: float = Field(
+        default=60, ge=0, le=60, validation_alias=AliasChoices("SLA_AUTH_CACHE_TTL", "AUTH_CACHE_TTL"),
+    )
+
+    @field_validator("auth_cache_ttl", mode="before")
+    @classmethod
+    def parse_auth_cache_ttl(cls, value: object) -> object:
+        return value.strip().removesuffix("s") if isinstance(value, str) else value
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(
         _app: FastAPI,
-    ) -> AsyncIterator[dict[str, AsyncEngine | AbstractRobustChannel | None]]:
+    ) -> AsyncIterator[dict[str, AsyncEngine | AbstractRobustChannel | SessionCache | None]]:
         config = settings if settings is not None else Settings()
         async with AsyncExitStack() as resources:
             engine = None
@@ -55,9 +69,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if config.background_enabled and engine is not None and broker is not None:
                 await resources.enter_async_context(running_sla_workers(engine, broker))
 
-            yield {"db_engine": engine, "broker_channel": broker_channel}
+            session_cache = None
+            if config.api_base_url is not None:
+                http_client = await resources.enter_async_context(
+                    AsyncClient(base_url=str(config.api_base_url), trust_env=False),
+                )
+                session_cache = SessionCache(http_client, ttl_seconds=config.auth_cache_ttl)
+
+            yield {"db_engine": engine, "broker_channel": broker_channel, "session_cache": session_cache}
 
     app = FastAPI(title="Support SLA", lifespan=lifespan)
+    app.add_middleware(SessionMiddleware)
 
     @app.get("/health")
     def health() -> dict[str, str]:
