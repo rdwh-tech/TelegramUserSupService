@@ -1,6 +1,5 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from uuid import UUID
 
 import pytest
@@ -8,9 +7,9 @@ import test_reconciliation
 from sqlalchemy import text
 
 from database import company_transaction, create_db_engine
-from reconciliation import ReconciliationCandidate, reconcile_company
+from reconciliation import ReconciliationCandidate
 from test_database import insert_ticket_state
-from ticket_recovery import reconcile_ticket_state, restore_missing_ticket_state
+from ticket_recovery import reconcile_company_ticket_state, reconcile_ticket_state, restore_missing_ticket_state
 
 database_dsn = test_reconciliation.database_dsn
 reconciliation_dsn = test_reconciliation.reconciliation_dsn
@@ -27,10 +26,9 @@ def test_restores_missing_ticket_from_its_current_escalated_cycle(reconciliation
     async def check() -> None:
         engine = create_db_engine(reconciliation_dsn)
         now = CYCLE_START + 6 * MINUTE
-        handler = partial(restore_missing_ticket_state, company_id=COMPANY, calculated_at=now)
         try:
-            assert await reconcile_company(
-                engine, company_id=COMPANY, through=now, page_size=1, restore_ticket=handler,
+            assert await reconcile_company_ticket_state(
+                engine, company_id=COMPANY, through=now, page_size=1,
             ) == 1
             async with company_transaction(engine, COMPANY) as connection:
                 row = await connection.execute(text("""
@@ -49,8 +47,8 @@ def test_restores_missing_ticket_from_its_current_escalated_cycle(reconciliation
                     SELECT sla_status FROM public.ticket_sla_metrics WHERE ticket_id = :ticket_id
                 """), {"ticket_id": OPEN_TICKET}) == "ok"
 
-            assert await reconcile_company(
-                engine, company_id=COMPANY, through=now, page_size=1, restore_ticket=handler,
+            assert await reconcile_company_ticket_state(
+                engine, company_id=COMPANY, through=now, page_size=1,
             ) == 0
         finally:
             await engine.dispose()
