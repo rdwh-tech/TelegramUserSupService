@@ -28,6 +28,7 @@ async def seed_ticket(
     first_response_at: datetime | None = None,
     has_working_shift: bool = True,
     scheduled: bool = False,
+    started_at: datetime = START,
 ) -> None:
     await connection.execute(text("""
         INSERT INTO analytics.ticket_state (
@@ -39,8 +40,8 @@ async def seed_ticket(
             CAST(:schedule AS jsonb), :started_at, :next_check_at
         )
     """), {
-        "ticket_id": ticket_id, "company_id": COMPANY, "started_at": START,
-        "first_response_at": first_response_at, "next_check_at": START if scheduled else None,
+        "ticket_id": ticket_id, "company_id": COMPANY, "started_at": started_at,
+        "first_response_at": first_response_at, "next_check_at": started_at if scheduled else None,
         "policy": json.dumps({"l1": {"frt_limit_minutes": 10, "ttr_limit_minutes": 20}}),
         "schedule": json.dumps({"timezone": "UTC", "days": [
             {"day_of_week": 4, "is_working_day": has_working_shift,
@@ -135,6 +136,27 @@ def test_scheduler_clears_check_without_writing_null_deadlines(migrated_database
                     SELECT EXISTS(SELECT 1 FROM public.ticket_sla_metrics WHERE ticket_id = :ticket_id)
                 """), {"ticket_id": ticket})
                 assert await recorded_breaches(connection, ticket) == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_scheduler_checks_at_the_next_shift_before_future_thresholds(
+    migrated_database_dsn: str,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        ticket = UUID("10000000-0000-0000-0000-000000000010")
+        try:
+            async with company_transaction(engine, COMPANY) as connection:
+                await seed_ticket(connection, ticket, started_at=START - 2 * MINUTE)
+                assert await process_ticket_deadline(
+                    connection, ticket, START - MINUTE, company_id=COMPANY,
+                ) == START
+                assert await process_ticket_deadline(
+                    connection, ticket, START, company_id=COMPANY,
+                ) == START + 7 * MINUTE
         finally:
             await engine.dispose()
 
