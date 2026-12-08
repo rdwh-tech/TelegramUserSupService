@@ -7,6 +7,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 
+from database import company_transaction
+
+
 @dataclass(frozen=True)
 class ReconciliationCandidate:
     ticket_id: UUID
@@ -65,4 +68,38 @@ async def reconcile_company(
     restore_ticket: Callable[[AsyncConnection, ReconciliationCandidate], Awaitable[None]],
 ) -> int:
     """Restore one company's candidates and advance its checkpoint atomically."""
-    raise NotImplementedError
+    key = f"tickets_watermark:{company_id}"
+    processed = 0
+    async with company_transaction(engine, company_id) as connection:
+        locked = await connection.scalar(
+            text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key},
+        )
+        if not locked:
+            return 0
+
+        watermark = await connection.scalar(
+            text("SELECT value FROM analytics.sync_state WHERE key = :key"), {"key": key},
+        )
+        if watermark is not None and watermark > through:
+            return 0
+
+        after = None
+        while True:
+            candidates = await find_tickets_to_reconcile(
+                connection,
+                company_id=company_id, watermark=watermark, through=through,
+                limit=page_size, after=after,
+            )
+            for candidate in candidates:
+                await restore_ticket(connection, candidate)
+            processed += len(candidates)
+            if len(candidates) < page_size:
+                break
+            after = candidates[-1]
+
+        await connection.execute(text("""
+            INSERT INTO analytics.sync_state (key, value) VALUES (:key, :through)
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+            WHERE sync_state.value < EXCLUDED.value
+        """), {"key": key, "through": through})
+    return processed
