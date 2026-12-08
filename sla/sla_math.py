@@ -32,6 +32,10 @@ class SLAResult:
         return self.frt.breached or self.ttr.breached
 
 
+def warning_minutes(limit_minutes: int) -> float:
+    return limit_minutes * 7 / 10
+
+
 def _calculate_timer(
     schedule: WorkingSchedule,
     *,
@@ -52,7 +56,7 @@ def _calculate_timer(
         remaining_minutes=max(0.0, limit_minutes - elapsed) if active else 0.0,
         breached=elapsed > limit_minutes,
     )
-    warning = active and elapsed >= limit_minutes * 7 / 10
+    warning = active and elapsed >= warning_minutes(limit_minutes)
     return result, warning
 
 
