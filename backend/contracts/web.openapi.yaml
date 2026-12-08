@@ -311,10 +311,11 @@ components:
     CreateBroadcast: { type: object, required: [messageText], additionalProperties: false, properties: { messageText: { type: string, minLength: 1, maxLength: 20000 } } }
     BroadcastCampaign:
       type: object
-      required: [id, companyId, status, totalRecipients, sentCount, failedCount, startedAt, completedAt, createdAt]
+      required: [id, companyId, messageText, status, totalRecipients, sentCount, failedCount, startedAt, completedAt, createdAt]
       properties:
         id: { type: string, format: uuid }
         companyId: { type: string, format: uuid }
+        messageText: { type: string }
         status: { type: string, enum: [in_progress, completed, failed] }
         totalRecipients: { type: integer, minimum: 0 }
         sentCount: { type: integer, minimum: 0 }
