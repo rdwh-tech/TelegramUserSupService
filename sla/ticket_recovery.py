@@ -1,11 +1,11 @@
 import json
 from datetime import datetime
-from functools import partial
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from art_recovery import restore_response_waits
 from metrics_persistence import recalculate_ticket_metrics
 from reconciliation import ReconciliationCandidate, reconcile_company
 from ticket_state import EscalationLevel, TicketStatus, calculate_ticket_timing
@@ -40,10 +40,18 @@ async def reconcile_ticket_state(
 async def reconcile_company_ticket_state(
     engine: AsyncEngine, *, company_id: UUID, through: datetime, page_size: int,
 ) -> int:
-    """Rebuild ticket states in this company's checkpointed reconciliation pass."""
+    """Rebuild ticket states and ART waits in the same checkpointed pass."""
+
+    async def restore(connection: AsyncConnection, candidate: ReconciliationCandidate) -> None:
+        await reconcile_ticket_state(
+            connection, candidate, company_id=company_id, calculated_at=through,
+        )
+        await restore_response_waits(
+            connection, company_id=company_id, ticket_id=candidate.ticket_id, through=through,
+        )
+
     return await reconcile_company(
-        engine, company_id=company_id, through=through, page_size=page_size,
-        restore_ticket=partial(reconcile_ticket_state, company_id=company_id, calculated_at=through),
+        engine, company_id=company_id, through=through, page_size=page_size, restore_ticket=restore,
     )
 
 

@@ -25,7 +25,7 @@ async def find_tickets_to_reconcile(
     limit: int,
     after: ReconciliationCandidate | None = None,
 ) -> list[ReconciliationCandidate]:
-    """Read one bounded page of changed tickets and tickets missing from SLA state."""
+    """Read one bounded page of missing tickets or tickets with recent changes or messages."""
     if limit <= 0:
         raise ValueError("limit must be positive")
 
@@ -40,6 +40,13 @@ async def find_tickets_to_reconcile(
                   SELECT 1
                   FROM analytics.ticket_state AS state
                   WHERE state.ticket_id = ticket.id AND state.company_id = ticket.company_id
+              )
+              OR EXISTS (
+                  SELECT 1 FROM public.ticket_messages AS message
+                  WHERE message.ticket_id = ticket.id
+                    AND message.created_at > CAST(:watermark AS timestamptz)
+                    AND message.created_at <= :through
+                    AND message.sender_type IN ('client', 'operator')
               )
           )
           AND (
