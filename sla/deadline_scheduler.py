@@ -1,3 +1,4 @@
+from asyncio import Event
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -81,3 +82,13 @@ async def process_due_batch(
                 {"company_id": company_id, "ticket_id": ticket_id, "next_check_at": next_check_at},
             )
     return len(ticket_ids)
+
+
+async def run_deadline_scheduler(
+    run_sweep: Callable[[datetime], Awaitable[None]],
+    stop: Event,
+    *,
+    interval_seconds: float = 15,
+) -> None:
+    """Run deadline sweeps until the stop event is set."""
+    raise NotImplementedError
