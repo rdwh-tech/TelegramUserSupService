@@ -108,6 +108,30 @@ async def publish_sla_event(connection: AbstractConnection, event: OutgoingSLAEv
         await exchange.publish(message, routing_key=f"api.{event.event_type}", mandatory=True, timeout=5)
 
 
+async def enqueue_sla_events(
+    database: AsyncConnection, *, company_id: UUID, events: Sequence[OutgoingSLAEvent],
+) -> None:
+    """Insert notifications using the caller's company transaction."""
+    if events:
+        await database.execute(text("""
+            INSERT INTO analytics.sla_outbox (
+                company_id, event_id, correlation_id, event_type, body
+            ) VALUES (
+                :company_id, :event_id, :correlation_id, :event_type, :body
+            )
+            ON CONFLICT (company_id, event_id) DO NOTHING
+        """), [
+            {
+                "company_id": company_id,
+                "event_id": event.event_id,
+                "correlation_id": event.correlation_id,
+                "event_type": event.event_type,
+                "body": event.body,
+            }
+            for event in events
+        ])
+
+
 async def persist_and_publish_sla_events(
     engine: AsyncEngine,
     connection: AbstractConnection,
@@ -118,24 +142,7 @@ async def persist_and_publish_sla_events(
     """Commit the change and its notifications together, then attempt delivery."""
     async with company_transaction(engine, company_id) as database:
         events = await prepare(database)
-        if events:
-            await database.execute(text("""
-                INSERT INTO analytics.sla_outbox (
-                    company_id, event_id, correlation_id, event_type, body
-                ) VALUES (
-                    :company_id, :event_id, :correlation_id, :event_type, :body
-                )
-                ON CONFLICT (company_id, event_id) DO NOTHING
-            """), [
-                {
-                    "company_id": company_id,
-                    "event_id": event.event_id,
-                    "correlation_id": event.correlation_id,
-                    "event_type": event.event_type,
-                    "body": event.body,
-                }
-                for event in events
-            ])
+        await enqueue_sla_events(database, company_id=company_id, events=events)
 
     for event in events:
         await publish_pending_sla_event(engine, connection, company_id=company_id, event_id=event.event_id)

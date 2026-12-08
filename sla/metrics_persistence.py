@@ -1,4 +1,7 @@
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, time
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
@@ -6,6 +9,55 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from sla_math import SLAResult, calculate_sla
 from working_hours import WorkingSchedule
+
+
+@dataclass(frozen=True)
+class TicketTimers:
+    schedule: WorkingSchedule
+    started_at: datetime
+    frt_started_at: datetime
+    frt_limit_minutes: int
+    ttr_limit_minutes: int
+    first_response_at: datetime | None
+    closed_at: datetime | None
+
+    def calculate(self, now: datetime) -> SLAResult:
+        return calculate_sla(
+            self.schedule,
+            now=now,
+            frt_started_at=self.frt_started_at,
+            ttr_started_at=self.started_at,
+            frt_limit_minutes=self.frt_limit_minutes,
+            ttr_limit_minutes=self.ttr_limit_minutes,
+            first_response_at=self.first_response_at,
+            closed_at=self.closed_at,
+        )
+
+
+def read_ticket_timers(ticket: Mapping[str, Any]) -> TicketTimers:
+    """Read both timer configurations from the saved ticket snapshot."""
+    snapshot = ticket["schedule"]
+    schedule = WorkingSchedule(
+        timezone=snapshot["timezone"],
+        shifts={
+            day["day_of_week"]: (time.fromisoformat(day["start_time"]), time.fromisoformat(day["end_time"]))
+            for day in snapshot["days"]
+            if day["is_working_day"]
+        },
+    )
+    level = ticket["escalation_level"]
+    limits = ticket["policy"][level]
+    started_at = ticket["cycle_started_at"]
+    frt_started_at = ticket["escalated_at"] if level == "l2" and ticket["escalated_at"] else started_at
+    return TicketTimers(
+        schedule=schedule,
+        started_at=started_at,
+        frt_started_at=frt_started_at,
+        frt_limit_minutes=limits["frt_limit_minutes"],
+        ttr_limit_minutes=limits["ttr_limit_minutes"],
+        first_response_at=ticket["first_response_at"],
+        closed_at=ticket["closed_at"],
+    )
 
 
 async def recalculate_ticket_metrics(
@@ -28,29 +80,7 @@ async def recalculate_ticket_metrics(
     if ticket is None:
         return None
 
-    snapshot = ticket["schedule"]
-    schedule = WorkingSchedule(
-        timezone=snapshot["timezone"],
-        shifts={
-            day["day_of_week"]: (time.fromisoformat(day["start_time"]), time.fromisoformat(day["end_time"]))
-            for day in snapshot["days"]
-            if day["is_working_day"]
-        },
-    )
-    level = ticket["escalation_level"]
-    limits = ticket["policy"][level]
-    started_at = ticket["cycle_started_at"]
-    frt_started_at = ticket["escalated_at"] if level == "l2" and ticket["escalated_at"] else started_at
-    result = calculate_sla(
-        schedule,
-        now=calculated_at,
-        frt_started_at=frt_started_at,
-        ttr_started_at=started_at,
-        frt_limit_minutes=limits["frt_limit_minutes"],
-        ttr_limit_minutes=limits["ttr_limit_minutes"],
-        first_response_at=ticket["first_response_at"],
-        closed_at=ticket["closed_at"],
-    )
+    result = read_ticket_timers(ticket).calculate(calculated_at)
     stored = await store_ticket_metrics(
         connection, **identifiers, result=result, calculated_at=calculated_at
     )
