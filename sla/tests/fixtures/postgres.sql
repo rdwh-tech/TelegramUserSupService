@@ -167,3 +167,42 @@ INSERT INTO public.company_schedule_versions VALUES
 INSERT INTO public.ticket_cycles VALUES
     ('00000000-0000-0000-0000-0000000002bd', 1, '00000000-0000-0000-0000-0000000002be',
      '00000000-0000-0000-0000-0000000002bf', '2026-12-08 09:00+00', NULL, NULL, NULL);
+
+
+INSERT INTO public.tickets (id, company_id, created_at, updated_at, status, escalation_level,
+                            current_cycle_number) VALUES
+    ('00000000-0000-0000-0000-000000000385', '00000000-0000-0000-0000-000000000384',
+     '2026-12-08 09:00+00', '2026-12-08 09:00+00', 'in_progress', 'l1', 1);
+INSERT INTO public.company_sla_policies VALUES
+    ('00000000-0000-0000-0000-000000000386', '00000000-0000-0000-0000-000000000384', 1,
+     15, 60, 10, 5, 30, 5);
+INSERT INTO public.company_schedule_versions VALUES
+    ('00000000-0000-0000-0000-000000000387', '00000000-0000-0000-0000-000000000384',
+     '[{"day_of_week":2,"is_working_day":true,"start_time":"09:00","end_time":"17:00","timezone":"UTC"}]');
+INSERT INTO public.ticket_cycles VALUES
+    ('00000000-0000-0000-0000-000000000385', 1, '00000000-0000-0000-0000-000000000386',
+     '00000000-0000-0000-0000-000000000387', '2026-12-08 09:00+00', NULL, '2026-12-08 09:01+00', NULL);
+
+CREATE TABLE public.ticket_messages (
+    id uuid PRIMARY KEY,
+    ticket_id uuid NOT NULL REFERENCES public.tickets(id),
+    sender_type text NOT NULL,
+    created_at timestamptz NOT NULL,
+    content text
+);
+GRANT SELECT (id, ticket_id, sender_type, created_at) ON public.ticket_messages TO analytics_svc;
+ALTER TABLE public.ticket_messages ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON public.ticket_messages USING (EXISTS (
+    SELECT 1 FROM public.tickets WHERE tickets.id = ticket_messages.ticket_id
+));
+
+INSERT INTO public.ticket_messages (id, ticket_id, sender_type, created_at) VALUES
+    ('00000000-0000-0000-0000-000000000321', '00000000-0000-0000-0000-000000000385', 'client', '2026-12-08 09:00+00'),
+    ('00000000-0000-0000-0000-000000000322', '00000000-0000-0000-0000-000000000385', 'client', '2026-12-08 09:01+00'),
+    ('00000000-0000-0000-0000-000000000323', '00000000-0000-0000-0000-000000000385', 'client', '2026-12-08 09:02+00'),
+    ('00000000-0000-0000-0000-000000000324', '00000000-0000-0000-0000-000000000385', 'client', '2026-12-08 09:03+00'),
+    ('00000000-0000-0000-0000-000000000325', '00000000-0000-0000-0000-000000000385', 'operator', '2026-12-08 09:03+00'),
+    ('00000000-0000-0000-0000-000000000326', '00000000-0000-0000-0000-000000000385', 'system', '2026-12-08 09:04+00'),
+    ('00000000-0000-0000-0000-000000000327', '00000000-0000-0000-0000-000000000385', 'operator', '2026-12-08 09:05+00'),
+    ('00000000-0000-0000-0000-000000000328', '00000000-0000-0000-0000-000000000385', 'client', '2026-12-08 09:06+00'),
+    ('00000000-0000-0000-0000-000000000329', '00000000-0000-0000-0000-000000000385', 'operator', '2026-12-08 09:07+00');
