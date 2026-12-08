@@ -3,6 +3,9 @@
 CREATE ROLE analytics_svc NOLOGIN NOBYPASSRLS;
 CREATE ROLE sla_test NOINHERIT LOGIN PASSWORD 'sla-test-password';
 GRANT analytics_svc TO sla_test;
+CREATE ROLE analytics_background_svc NOLOGIN BYPASSRLS;
+GRANT analytics_svc TO analytics_background_svc;
+GRANT analytics_background_svc TO sla_test;
 
 CREATE SCHEMA analytics AUTHORIZATION analytics_svc;
 
