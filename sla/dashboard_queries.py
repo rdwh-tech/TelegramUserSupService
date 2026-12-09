@@ -190,3 +190,23 @@ def _metric_change(values: Iterable[int | Decimal | None]) -> MetricChange | Non
         return None
     start, end = measured[0], measured[-1]
     return MetricChange(start, end, end - start)
+
+
+type DashboardMetric = Literal[
+    "tickets_created", "avg_first_response_minutes", "avg_resolution_minutes"
+]
+
+
+@dataclass(frozen=True)
+class DashboardPoint:
+    bucket_start: datetime
+    value: int | Decimal | None
+    count: int
+
+
+async def read_dashboard_timeseries(
+    connection: AsyncConnection, *, company_id: UUID, filters: DashboardFilters,
+    granularity: DashboardGranularity, metric: DashboardMetric,
+) -> list[DashboardPoint]:
+    """Build a dense UTC series for the requested dashboard metric."""
+    raise NotImplementedError
