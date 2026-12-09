@@ -1,6 +1,6 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -209,4 +209,45 @@ async def read_dashboard_timeseries(
     granularity: DashboardGranularity, metric: DashboardMetric,
 ) -> list[DashboardPoint]:
     """Build a dense UTC series for the requested dashboard metric."""
-    raise NotImplementedError
+    buckets = await read_dashboard_buckets(
+        connection, company_id=company_id, filters=filters, granularity=granularity,
+    )
+    by_start = {bucket.bucket_start: bucket for bucket in buckets}
+    start = _series_bucket_start(filters.from_at, granularity)
+    end = _series_bucket_start(filters.to_at, granularity)
+    points: list[DashboardPoint] = []
+    while start <= end:
+        bucket = by_start.get(start)
+        if bucket is None:
+            points.append(DashboardPoint(start, None, 0))
+        else:
+            match metric:
+                case "tickets_created":
+                    value = bucket.tickets_count
+                case "avg_first_response_minutes":
+                    value = bucket.avg_first_response_minutes
+                case "avg_resolution_minutes":
+                    value = bucket.avg_resolution_minutes
+            points.append(DashboardPoint(start, value, bucket.tickets_count))
+
+        if start == end:
+            break
+        start = _next_series_bucket(start, granularity)
+    return points
+
+
+def _series_bucket_start(instant: datetime, granularity: DashboardGranularity) -> datetime:
+    start = instant.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    if granularity == "month":
+        return start.replace(day=1)
+    if granularity == "week":
+        return start - timedelta(days=start.weekday())
+    return start
+
+
+def _next_series_bucket(start: datetime, granularity: DashboardGranularity) -> datetime:
+    if granularity == "month":
+        if start.month == 12:
+            return start.replace(year=start.year + 1, month=1)
+        return start.replace(month=start.month + 1)
+    return start + timedelta(days=7 if granularity == "week" else 1)
