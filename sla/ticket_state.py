@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from sla_math import warning_minutes
 from working_hours import WorkingSchedule, add_working_minutes, next_working_start
 
 
@@ -186,9 +187,9 @@ def _timer_fields(
     ttr_minutes = limits["ttr_limit_minutes"]
     next_check_at = next_working_start(schedule, as_of)
     if next_check_at == as_of:
-        warning_times = [add_working_minutes(schedule, ttr_started_at, ttr_minutes * 7 / 10)]
+        warning_times = [add_working_minutes(schedule, ttr_started_at, warning_minutes(ttr_minutes))]
         if first_response_at is None:
-            warning_times.append(add_working_minutes(schedule, frt_started_at, frt_minutes * 7 / 10))
+            warning_times.append(add_working_minutes(schedule, frt_started_at, warning_minutes(frt_minutes)))
         next_warning = min((warning for warning in warning_times if warning is not None), default=as_of)
         next_check_at = max(as_of, next_warning)
 
