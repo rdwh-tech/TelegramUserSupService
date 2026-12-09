@@ -44,7 +44,7 @@ async def read_ticket_overview(
     """Summarize tickets and their recorded metrics for the selected cohort."""
     result = await connection.execute(text("""
         WITH cohort AS (
-            SELECT ticket.id, ticket.status
+            SELECT ticket.id, ticket.status, ticket.escalated_at
             FROM public.tickets AS ticket
             WHERE ticket.company_id = :company_id
               AND ticket.created_at BETWEEN :from_at AND :to_at
@@ -79,9 +79,27 @@ async def read_ticket_overview(
             END AS sla_violations_count,
             CASE WHEN count(metrics.ticket_id) > 0
                 THEN 100.0 * count(*) FILTER (WHERE metrics.is_sla_violated IS FALSE) / count(*)
-            END AS sla_compliance_percent
+            END AS sla_compliance_percent,
+            round(
+                100.0 * count(*) FILTER (
+                    WHERE cohort.status = 'closed' AND cohort.escalated_at IS NULL
+                      AND NOT EXISTS (
+                          SELECT 1 FROM public.ticket_cycles AS cycle
+                          WHERE cycle.ticket_id = cohort.id AND cycle.escalated_at IS NOT NULL
+                      )
+                ) / NULLIF(count(*) FILTER (WHERE cohort.status = 'closed'), 0),
+                1
+            ) AS fcr_percent,
+            round(avg(rating.score), 2) AS csat_average,
+            round(
+                100.0 * count(*) FILTER (WHERE rating.score IN (4, 5))
+                    / NULLIF(count(rating.score), 0),
+                1
+            ) AS csat_positive_percent,
+            count(rating.score) AS csat_rated_count
         FROM cohort
         LEFT JOIN public.ticket_sla_metrics AS metrics ON metrics.ticket_id = cohort.id
+        LEFT JOIN public.ticket_ratings AS rating ON rating.ticket_id = cohort.id
     """), {
         "company_id": company_id,
         "from_at": filters.from_at,
@@ -89,4 +107,10 @@ async def read_ticket_overview(
         "status": filters.status.value if filters.status is not None else None,
         "operator_id": filters.operator_id,
     })
-    return TicketOverview(**result.mappings().one())
+    overview = dict(result.mappings().one())
+    csat = CSATOverview(
+        average=overview.pop("csat_average"),
+        positive_percent=overview.pop("csat_positive_percent"),
+        rated_count=overview.pop("csat_rated_count"),
+    )
+    return TicketOverview(**overview, csat=csat)
