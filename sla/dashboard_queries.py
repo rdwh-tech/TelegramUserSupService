@@ -1,5 +1,6 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -39,26 +40,39 @@ class TicketOverview:
     csat: CSATOverview = CSATOverview()
 
 
+_TICKET_COHORT = """
+    SELECT ticket.id, ticket.status, ticket.escalated_at, ticket.created_at
+    FROM public.tickets AS ticket
+    WHERE ticket.company_id = :company_id
+      AND ticket.created_at BETWEEN :from_at AND :to_at
+      AND (
+          CAST(:status AS public.ticket_status) IS NULL
+          OR ticket.status = CAST(:status AS public.ticket_status)
+      )
+      AND (
+          CAST(:operator_id AS uuid) IS NULL
+          OR CASE WHEN ticket.status = 'closed'
+                  THEN ticket.last_operator_id ELSE ticket.assigned_operator_id END = :operator_id
+      )
+"""
+
+
+def _cohort_parameters(company_id: UUID, filters: DashboardFilters) -> dict[str, object]:
+    return {
+        "company_id": company_id,
+        "from_at": filters.from_at,
+        "to_at": filters.to_at,
+        "status": filters.status.value if filters.status is not None else None,
+        "operator_id": filters.operator_id,
+    }
+
+
 async def read_ticket_overview(
     connection: AsyncConnection, *, company_id: UUID, filters: DashboardFilters,
 ) -> TicketOverview:
     """Summarize tickets and their recorded metrics for the selected cohort."""
-    result = await connection.execute(text("""
-        WITH cohort AS (
-            SELECT ticket.id, ticket.status, ticket.escalated_at
-            FROM public.tickets AS ticket
-            WHERE ticket.company_id = :company_id
-              AND ticket.created_at BETWEEN :from_at AND :to_at
-              AND (
-                  CAST(:status AS public.ticket_status) IS NULL
-                  OR ticket.status = CAST(:status AS public.ticket_status)
-              )
-              AND (
-                  CAST(:operator_id AS uuid) IS NULL
-                  OR CASE WHEN ticket.status = 'closed'
-                          THEN ticket.last_operator_id ELSE ticket.assigned_operator_id END = :operator_id
-              )
-        )
+    result = await connection.execute(text(f"""
+        WITH cohort AS ({_TICKET_COHORT})
         SELECT
             NULLIF(count(*), 0) AS total_tickets,
             CASE WHEN count(*) > 0
@@ -101,13 +115,7 @@ async def read_ticket_overview(
         FROM cohort
         LEFT JOIN public.ticket_sla_metrics AS metrics ON metrics.ticket_id = cohort.id
         LEFT JOIN public.ticket_ratings AS rating ON rating.ticket_id = cohort.id
-    """), {
-        "company_id": company_id,
-        "from_at": filters.from_at,
-        "to_at": filters.to_at,
-        "status": filters.status.value if filters.status is not None else None,
-        "operator_id": filters.operator_id,
-    })
+    """), _cohort_parameters(company_id, filters))
     overview = dict(result.mappings().one())
     csat = CSATOverview(
         average=overview.pop("csat_average"),
@@ -147,9 +155,38 @@ async def read_dashboard_buckets(
     filters: DashboardFilters, granularity: DashboardGranularity,
 ) -> list[DashboardBucket]:
     """Group tickets and their recorded metrics into nonempty UTC intervals."""
-    raise NotImplementedError
+    result = await connection.execute(text(f"""
+        WITH cohort AS ({_TICKET_COHORT})
+        SELECT date_trunc(:granularity, cohort.created_at, 'UTC') AS bucket_start,
+               count(*) AS tickets_count,
+               avg(metrics.actual_frt_minutes) AS avg_first_response_minutes,
+               avg(metrics.actual_ttr_minutes) AS avg_resolution_minutes
+        FROM cohort
+        LEFT JOIN public.ticket_sla_metrics AS metrics ON metrics.ticket_id = cohort.id
+        GROUP BY bucket_start
+        ORDER BY bucket_start
+    """), {**_cohort_parameters(company_id, filters), "granularity": granularity})
+    return [
+        DashboardBucket(
+            bucket_start=start.astimezone(UTC), tickets_count=count,
+            avg_first_response_minutes=frt, avg_resolution_minutes=ttr,
+        )
+        for start, count, frt, ttr in result
+    ]
 
 
 def summarize_overview_dynamics(buckets: list[DashboardBucket]) -> OverviewDynamics:
     """Compare the first and last interval with a value for each metric."""
-    raise NotImplementedError
+    return OverviewDynamics(
+        tickets_count=_metric_change(bucket.tickets_count for bucket in buckets),
+        avg_first_response_minutes=_metric_change(bucket.avg_first_response_minutes for bucket in buckets),
+        avg_resolution_minutes=_metric_change(bucket.avg_resolution_minutes for bucket in buckets),
+    )
+
+
+def _metric_change(values: Iterable[int | Decimal | None]) -> MetricChange | None:
+    measured = [value for value in values if value is not None]
+    if len(measured) < 2:
+        return None
+    start, end = measured[0], measured[-1]
+    return MetricChange(start, end, end - start)
