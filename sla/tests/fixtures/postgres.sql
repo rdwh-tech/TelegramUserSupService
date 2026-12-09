@@ -23,8 +23,16 @@ CREATE POLICY tenant_isolation ON sla_test.schedules
 
 -- Minimal backend tables for SLA metrics, with the same constraints and restricted access.
 CREATE TYPE public.sla_status AS ENUM ('ok', 'warning', 'breached', 'paused');
-CREATE TABLE public.tickets (id uuid PRIMARY KEY, company_id uuid NOT NULL);
-INSERT INTO public.tickets VALUES
+CREATE TYPE public.ticket_status AS ENUM ('new', 'in_progress', 'waiting_client', 'closed');
+CREATE TABLE public.tickets (
+    id uuid PRIMARY KEY,
+    company_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    status public.ticket_status NOT NULL DEFAULT 'new',
+    assigned_operator_id uuid,
+    last_operator_id uuid
+);
+INSERT INTO public.tickets (id, company_id) VALUES
     ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001'),
     ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001'),
     ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001'),
@@ -47,7 +55,7 @@ CREATE TABLE public.ticket_sla_metrics (
     sla_status public.sla_status NOT NULL,
     calculated_at timestamptz
 );
-GRANT SELECT (id, company_id) ON public.tickets TO analytics_svc;
+GRANT SELECT (id, company_id, created_at, status, assigned_operator_id, last_operator_id) ON public.tickets TO analytics_svc;
 GRANT SELECT, INSERT, UPDATE ON public.ticket_sla_metrics TO analytics_svc;
 
 ALTER TABLE public.tickets ENABLE ROW LEVEL SECURITY;
@@ -58,3 +66,24 @@ CREATE POLICY tenant_isolation ON public.ticket_sla_metrics USING (EXISTS (
     SELECT 1 FROM public.tickets t WHERE t.id = ticket_sla_metrics.ticket_id
       AND t.company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid
 ));
+
+-- Source tickets and metrics for the dashboard's reporting cohort.
+INSERT INTO public.tickets (id, company_id, created_at, status, assigned_operator_id, last_operator_id)
+VALUES
+    ('00000000-0000-0000-0000-0000000004b1', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 09:00+00', 'new', NULL, NULL),
+    ('00000000-0000-0000-0000-0000000004b2', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 10:00+00', 'in_progress', '00000000-0000-0000-0000-00000000076c', NULL),
+    ('00000000-0000-0000-0000-0000000004b3', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 11:00+00', 'waiting_client', '00000000-0000-0000-0000-00000000076d', NULL),
+    ('00000000-0000-0000-0000-0000000004b4', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 12:00+00', 'closed', NULL, '00000000-0000-0000-0000-00000000076c'),
+    ('00000000-0000-0000-0000-0000000004b5', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 08:59+00', 'closed', NULL, '00000000-0000-0000-0000-00000000076c'),
+    ('00000000-0000-0000-0000-0000000004b6', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 12:01+00', 'closed', NULL, '00000000-0000-0000-0000-00000000076c'),
+    ('00000000-0000-0000-0000-000000000515', '00000000-0000-0000-0000-000000000514', '2026-12-08 10:00+00', 'closed', NULL, '00000000-0000-0000-0000-00000000076c');
+
+INSERT INTO public.ticket_sla_metrics (
+    ticket_id, frt_deadline, ttr_deadline, actual_frt_minutes, actual_ttr_minutes, sla_status
+) VALUES
+    ('00000000-0000-0000-0000-0000000004b2', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 4, NULL, 'ok'),
+    ('00000000-0000-0000-0000-0000000004b3', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 8, NULL, 'ok'),
+    ('00000000-0000-0000-0000-0000000004b4', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 12, 42, 'ok'),
+    ('00000000-0000-0000-0000-0000000004b5', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 100, 200, 'ok'),
+    ('00000000-0000-0000-0000-0000000004b6', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 100, 200, 'ok'),
+    ('00000000-0000-0000-0000-000000000515', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 100, 200, 'ok');
