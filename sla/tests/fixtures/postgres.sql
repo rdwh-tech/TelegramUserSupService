@@ -30,7 +30,8 @@ CREATE TABLE public.tickets (
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     status public.ticket_status NOT NULL DEFAULT 'new',
     assigned_operator_id uuid,
-    last_operator_id uuid
+    last_operator_id uuid,
+    escalated_at timestamptz
 );
 INSERT INTO public.tickets (id, company_id) VALUES
     ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001'),
@@ -55,7 +56,7 @@ CREATE TABLE public.ticket_sla_metrics (
     sla_status public.sla_status NOT NULL,
     calculated_at timestamptz
 );
-GRANT SELECT (id, company_id, created_at, status, assigned_operator_id, last_operator_id) ON public.tickets TO analytics_svc;
+GRANT SELECT (id, company_id, created_at, status, assigned_operator_id, last_operator_id, escalated_at) ON public.tickets TO analytics_svc;
 GRANT SELECT, INSERT, UPDATE ON public.ticket_sla_metrics TO analytics_svc;
 
 ALTER TABLE public.tickets ENABLE ROW LEVEL SECURITY;
@@ -91,3 +92,42 @@ INSERT INTO public.ticket_sla_metrics (
 UPDATE public.ticket_sla_metrics
 SET is_frt_breached = TRUE, is_sla_violated = TRUE, sla_status = 'breached'
 WHERE ticket_id = '00000000-0000-0000-0000-0000000004b3';
+
+CREATE TABLE public.ticket_cycles (
+    ticket_id uuid NOT NULL REFERENCES public.tickets(id),
+    cycle_number integer NOT NULL,
+    escalated_at timestamptz,
+    PRIMARY KEY (ticket_id, cycle_number)
+);
+CREATE TABLE public.ticket_ratings (
+    ticket_id uuid PRIMARY KEY REFERENCES public.tickets(id),
+    score smallint NOT NULL CHECK (score BETWEEN 1 AND 5),
+    rated_at timestamptz NOT NULL,
+    comment text
+);
+GRANT SELECT ON public.ticket_cycles TO analytics_svc;
+GRANT SELECT (ticket_id, score, rated_at) ON public.ticket_ratings TO analytics_svc;
+ALTER TABLE public.ticket_cycles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ticket_ratings ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON public.ticket_cycles USING (EXISTS (
+    SELECT 1 FROM public.tickets WHERE tickets.id = ticket_cycles.ticket_id
+));
+CREATE POLICY tenant_isolation ON public.ticket_ratings USING (EXISTS (
+    SELECT 1 FROM public.tickets WHERE tickets.id = ticket_ratings.ticket_id
+));
+
+INSERT INTO public.tickets (id, company_id, created_at, status, escalated_at) VALUES
+    ('00000000-0000-0000-0000-000000000579', '00000000-0000-0000-0000-000000000578', '2026-12-08 09:00+00', 'closed', NULL),
+    ('00000000-0000-0000-0000-00000000057a', '00000000-0000-0000-0000-000000000578', '2026-12-08 10:00+00', 'closed', NULL),
+    ('00000000-0000-0000-0000-00000000057b', '00000000-0000-0000-0000-000000000578', '2026-12-08 11:00+00', 'in_progress', '2026-12-08 11:10+00'),
+    ('00000000-0000-0000-0000-00000000057c', '00000000-0000-0000-0000-000000000578', '2026-12-08 08:59+00', 'closed', NULL),
+    ('00000000-0000-0000-0000-00000000057d', '00000000-0000-0000-0000-000000000578', '2026-12-08 12:00+00', 'new', NULL);
+INSERT INTO public.ticket_cycles (ticket_id, cycle_number, escalated_at) VALUES
+    ('00000000-0000-0000-0000-000000000579', 1, '2026-12-08 09:20+00'),
+    ('00000000-0000-0000-0000-000000000579', 2, NULL),
+    ('00000000-0000-0000-0000-00000000057a', 1, NULL);
+INSERT INTO public.ticket_ratings (ticket_id, score, rated_at) VALUES
+    ('00000000-0000-0000-0000-000000000579', 5, '2026-12-08 18:00+00'),
+    ('00000000-0000-0000-0000-00000000057a', 4, '2026-12-08 18:00+00'),
+    ('00000000-0000-0000-0000-00000000057b', 2, '2026-12-08 18:00+00'),
+    ('00000000-0000-0000-0000-00000000057c', 1, '2026-12-08 18:00+00');

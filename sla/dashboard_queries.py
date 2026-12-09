@@ -18,6 +18,13 @@ class DashboardFilters:
 
 
 @dataclass(frozen=True)
+class CSATOverview:
+    average: Decimal | None = None
+    positive_percent: Decimal | None = None
+    rated_count: int = 0
+
+
+@dataclass(frozen=True)
 class TicketOverview:
     total_tickets: int | None
     active_tickets: int | None
@@ -27,6 +34,8 @@ class TicketOverview:
     avg_response_minutes: Decimal | None = None
     sla_violations_count: int | None = None
     sla_compliance_percent: Decimal | None = None
+    fcr_percent: Decimal | None = None
+    csat: CSATOverview = CSATOverview()
 
 
 async def read_ticket_overview(

@@ -3,10 +3,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+import pytest
 import test_database
 from sqlalchemy import text
 
-from dashboard_queries import DashboardFilters, TicketOverview, read_ticket_overview
+from dashboard_queries import CSATOverview, DashboardFilters, TicketOverview, read_ticket_overview
 from database import company_transaction, create_db_engine
 from ticket_state import TicketStatus
 
@@ -29,7 +30,7 @@ def test_overview_counts_all_active_statuses_and_averages_completed_metrics(migr
                 overview = await read_ticket_overview(
                     connection, company_id=COMPANY, filters=DashboardFilters(FROM, TO),
                 )
-            assert overview == TicketOverview(4, 3, 1, Decimal("8"), Decimal("42"), None, 1, Decimal("50"))
+            assert overview == TicketOverview(4, 3, 1, Decimal("8"), Decimal("42"), None, 1, Decimal("50"), fcr_percent=Decimal("100"))
         finally:
             await engine.dispose()
 
@@ -46,11 +47,11 @@ def test_overview_filters_by_status_and_the_operator_responsible_for_closed_tick
                 assert await read_ticket_overview(
                     connection, company_id=COMPANY,
                     filters=DashboardFilters(FROM, TO, operator_id=OPERATOR),
-                ) == TicketOverview(2, 1, 1, Decimal("8"), Decimal("42"), None, 0, Decimal("100"))
+                ) == TicketOverview(2, 1, 1, Decimal("8"), Decimal("42"), None, 0, Decimal("100"), fcr_percent=Decimal("100"))
                 assert await read_ticket_overview(
                     connection, company_id=COMPANY,
                     filters=DashboardFilters(FROM, TO, status=TicketStatus.CLOSED, operator_id=OPERATOR),
-                ) == TicketOverview(1, 0, 1, Decimal("12"), Decimal("42"), None, 0, Decimal("100"))
+                ) == TicketOverview(1, 0, 1, Decimal("12"), Decimal("42"), None, 0, Decimal("100"), fcr_percent=Decimal("100"))
         finally:
             await engine.dispose()
 
@@ -85,7 +86,7 @@ def test_overview_cannot_read_company_statistics_from_another_company_context(mi
                 ) == EMPTY
                 assert await read_ticket_overview(
                     connection, company_id=OTHER_COMPANY, filters=DashboardFilters(FROM, TO),
-                ) == TicketOverview(1, 0, 1, Decimal("100"), Decimal("200"), None, 0, Decimal("100"))
+                ) == TicketOverview(1, 0, 1, Decimal("100"), Decimal("200"), None, 0, Decimal("100"), fcr_percent=Decimal("100"))
         finally:
             await engine.dispose()
 
@@ -135,6 +136,59 @@ def test_overview_averages_answered_waits_without_multiplying_tickets(
                     )
                     assert operator.avg_response_minutes == Decimal("5")
                     await savepoint.rollback()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_overview_fcr_accounts_for_escalation_before_reopening(migrated_database_dsn: str) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = UUID(int=1400)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                report = await read_ticket_overview(
+                    connection, company_id=company_id, filters=DashboardFilters(FROM, TO),
+                )
+                assert report.closed_tickets == 2
+                assert report.fcr_percent == Decimal("50")
+
+                active = await read_ticket_overview(
+                    connection, company_id=company_id,
+                    filters=DashboardFilters(FROM, TO, status=TicketStatus.IN_PROGRESS),
+                )
+                assert active.fcr_percent is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    ("status", "average", "positive_percent", "rated_count"),
+    [
+        (None, Decimal("3.67"), Decimal("66.7"), 3),
+        (TicketStatus.CLOSED, Decimal("4.50"), Decimal("100"), 2),
+        (TicketStatus.NEW, None, None, 0),
+    ],
+)
+def test_overview_csat_uses_only_rated_tickets_from_the_filtered_cohort(
+    migrated_database_dsn: str,
+    status: TicketStatus | None,
+    average: Decimal | None,
+    positive_percent: Decimal | None,
+    rated_count: int,
+) -> None:
+    async def check() -> None:
+        engine = create_db_engine(migrated_database_dsn)
+        company_id = UUID(int=1400)
+        try:
+            async with company_transaction(engine, company_id) as connection:
+                report = await read_ticket_overview(
+                    connection, company_id=company_id, filters=DashboardFilters(FROM, TO, status=status),
+                )
+            assert report.csat == CSATOverview(average, positive_percent, rated_count)
         finally:
             await engine.dispose()
 
