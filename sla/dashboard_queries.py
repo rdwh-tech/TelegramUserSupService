@@ -57,6 +57,17 @@ _TICKET_COHORT = """
 """
 
 
+_CSAT_FIELDS = """
+    round(avg(rating.score), 2) AS csat_average,
+    round(
+        100.0 * count(*) FILTER (WHERE rating.score IN (4, 5))
+            / NULLIF(count(rating.score), 0),
+        1
+    ) AS csat_positive_percent,
+    count(rating.score) AS csat_rated_count
+"""
+
+
 def _cohort_parameters(company_id: UUID, filters: DashboardFilters) -> dict[str, object]:
     return {
         "company_id": company_id,
@@ -105,13 +116,7 @@ async def read_ticket_overview(
                 ) / NULLIF(count(*) FILTER (WHERE cohort.status = 'closed'), 0),
                 1
             ) AS fcr_percent,
-            round(avg(rating.score), 2) AS csat_average,
-            round(
-                100.0 * count(*) FILTER (WHERE rating.score IN (4, 5))
-                    / NULLIF(count(rating.score), 0),
-                1
-            ) AS csat_positive_percent,
-            count(rating.score) AS csat_rated_count
+            {_CSAT_FIELDS}
         FROM cohort
         LEFT JOIN public.ticket_sla_metrics AS metrics ON metrics.ticket_id = cohort.id
         LEFT JOIN public.ticket_ratings AS rating ON rating.ticket_id = cohort.id
@@ -273,4 +278,43 @@ async def read_dashboard_csat(
     connection: AsyncConnection, *, company_id: UUID, filters: DashboardFilters,
 ) -> CSATDistribution:
     """Summarize rated and unrated tickets and distribute scores for the selected cohort."""
-    raise NotImplementedError
+    result = await connection.execute(text(f"""
+        WITH cohort AS ({_TICKET_COHORT}),
+        cohort_ratings AS (
+            SELECT rating.score
+            FROM cohort LEFT JOIN public.ticket_ratings AS rating ON rating.ticket_id = cohort.id
+        ),
+        summary AS (
+            SELECT {_CSAT_FIELDS},
+                   count(*) FILTER (WHERE rating.score IS NULL) AS unrated_count
+            FROM cohort_ratings AS rating
+        ),
+        score_counts AS (
+            SELECT score, count(*) AS score_count
+            FROM cohort_ratings
+            WHERE score IS NOT NULL
+            GROUP BY score
+        )
+        SELECT summary.*, scale.score, COALESCE(score_counts.score_count, 0) AS score_count,
+               round(
+                   COALESCE(score_counts.score_count, 0)::numeric / NULLIF(summary.csat_rated_count, 0),
+                   4
+               ) AS share
+        FROM summary
+        LEFT JOIN generate_series(1, 5) AS scale(score) ON summary.csat_rated_count > 0
+        LEFT JOIN score_counts ON score_counts.score = scale.score
+        ORDER BY scale.score
+    """), _cohort_parameters(company_id, filters))
+    rows = result.mappings().all()
+    summary = rows[0]
+    return CSATDistribution(
+        average=summary["csat_average"],
+        positive_percent=summary["csat_positive_percent"],
+        rated_count=summary["csat_rated_count"],
+        unrated_count=summary["unrated_count"],
+        distribution=tuple(
+            CSATScore(score=row["score"], count=row["score_count"], share=row["share"])
+            for row in rows
+            if row["score"] is not None
+        ),
+    )
