@@ -34,26 +34,45 @@ async def read_ticket_overview(
 ) -> TicketOverview:
     """Summarize tickets and their recorded metrics for the selected cohort."""
     result = await connection.execute(text("""
+        WITH cohort AS (
+            SELECT ticket.id, ticket.status
+            FROM public.tickets AS ticket
+            WHERE ticket.company_id = :company_id
+              AND ticket.created_at BETWEEN :from_at AND :to_at
+              AND (
+                  CAST(:status AS public.ticket_status) IS NULL
+                  OR ticket.status = CAST(:status AS public.ticket_status)
+              )
+              AND (
+                  CAST(:operator_id AS uuid) IS NULL
+                  OR CASE WHEN ticket.status = 'closed'
+                          THEN ticket.last_operator_id ELSE ticket.assigned_operator_id END = :operator_id
+              )
+        )
         SELECT
             NULLIF(count(*), 0) AS total_tickets,
             CASE WHEN count(*) > 0
-                THEN count(*) FILTER (WHERE ticket.status IN ('new', 'in_progress', 'waiting_client'))
+                THEN count(*) FILTER (WHERE cohort.status IN ('new', 'in_progress', 'waiting_client'))
             END AS active_tickets,
             CASE WHEN count(*) > 0
-                THEN count(*) FILTER (WHERE ticket.status = 'closed')
+                THEN count(*) FILTER (WHERE cohort.status = 'closed')
             END AS closed_tickets,
             avg(metrics.actual_frt_minutes) AS avg_first_response_minutes,
-            avg(metrics.actual_ttr_minutes) AS avg_resolution_minutes
-        FROM public.tickets AS ticket
-        LEFT JOIN public.ticket_sla_metrics AS metrics ON metrics.ticket_id = ticket.id
-        WHERE ticket.company_id = :company_id
-          AND ticket.created_at BETWEEN :from_at AND :to_at
-          AND (CAST(:status AS public.ticket_status) IS NULL OR ticket.status = CAST(:status AS public.ticket_status))
-          AND (
-              CAST(:operator_id AS uuid) IS NULL
-              OR CASE WHEN ticket.status = 'closed'
-                      THEN ticket.last_operator_id ELSE ticket.assigned_operator_id END = :operator_id
-          )
+            avg(metrics.actual_ttr_minutes) AS avg_resolution_minutes,
+            (
+                SELECT avg(wait.wait_minutes)
+                FROM analytics.response_times AS wait
+                JOIN cohort AS wait_ticket ON wait_ticket.id = wait.ticket_id
+                WHERE wait.company_id = :company_id AND wait.answered_at IS NOT NULL
+            ) AS avg_response_minutes,
+            CASE WHEN count(metrics.ticket_id) > 0
+                THEN count(*) FILTER (WHERE metrics.is_sla_violated IS TRUE)
+            END AS sla_violations_count,
+            CASE WHEN count(metrics.ticket_id) > 0
+                THEN 100.0 * count(*) FILTER (WHERE metrics.is_sla_violated IS FALSE) / count(*)
+            END AS sla_compliance_percent
+        FROM cohort
+        LEFT JOIN public.ticket_sla_metrics AS metrics ON metrics.ticket_id = cohort.id
     """), {
         "company_id": company_id,
         "from_at": filters.from_at,
