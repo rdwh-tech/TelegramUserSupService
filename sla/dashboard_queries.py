@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import text
@@ -114,3 +115,41 @@ async def read_ticket_overview(
         rated_count=overview.pop("csat_rated_count"),
     )
     return TicketOverview(**overview, csat=csat)
+
+
+type DashboardGranularity = Literal["day", "week", "month"]
+
+
+@dataclass(frozen=True)
+class DashboardBucket:
+    bucket_start: datetime
+    tickets_count: int
+    avg_first_response_minutes: Decimal | None
+    avg_resolution_minutes: Decimal | None
+
+
+@dataclass(frozen=True)
+class MetricChange:
+    start: int | Decimal
+    end: int | Decimal
+    delta: int | Decimal
+
+
+@dataclass(frozen=True)
+class OverviewDynamics:
+    tickets_count: MetricChange | None
+    avg_first_response_minutes: MetricChange | None
+    avg_resolution_minutes: MetricChange | None
+
+
+async def read_dashboard_buckets(
+    connection: AsyncConnection, *, company_id: UUID,
+    filters: DashboardFilters, granularity: DashboardGranularity,
+) -> list[DashboardBucket]:
+    """Group tickets and their recorded metrics into nonempty UTC intervals."""
+    raise NotImplementedError
+
+
+def summarize_overview_dynamics(buckets: list[DashboardBucket]) -> OverviewDynamics:
+    """Compare the first and last interval with a value for each metric."""
+    raise NotImplementedError
