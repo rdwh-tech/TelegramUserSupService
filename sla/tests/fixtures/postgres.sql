@@ -132,6 +132,11 @@ INSERT INTO public.ticket_ratings (ticket_id, score, rated_at) VALUES
     ('00000000-0000-0000-0000-00000000057b', 2, '2026-12-08 18:00+00'),
     ('00000000-0000-0000-0000-00000000057c', 1, '2026-12-08 18:00+00');
 
+UPDATE public.tickets SET last_operator_id = '00000000-0000-0000-0000-000000000776'
+WHERE id = '00000000-0000-0000-0000-000000000579';
+UPDATE public.tickets SET assigned_operator_id = '00000000-0000-0000-0000-000000000776'
+WHERE id = '00000000-0000-0000-0000-00000000057d';
+
 -- Reporting buckets with gaps, a month boundary and a partially selected day.
 INSERT INTO public.tickets (id, company_id, created_at, status) VALUES
     ('00000000-0000-0000-0000-0000000005dd', '00000000-0000-0000-0000-0000000005dc', '2026-12-01 00:30+00', 'new'),

@@ -251,3 +251,26 @@ def _next_series_bucket(start: datetime, granularity: DashboardGranularity) -> d
             return start.replace(year=start.year + 1, month=1)
         return start.replace(month=start.month + 1)
     return start + timedelta(days=7 if granularity == "week" else 1)
+
+
+@dataclass(frozen=True)
+class CSATScore:
+    score: int
+    count: int
+    share: Decimal
+
+
+@dataclass(frozen=True)
+class CSATDistribution:
+    average: Decimal | None
+    positive_percent: Decimal | None
+    rated_count: int
+    unrated_count: int
+    distribution: tuple[CSATScore, ...]
+
+
+async def read_dashboard_csat(
+    connection: AsyncConnection, *, company_id: UUID, filters: DashboardFilters,
+) -> CSATDistribution:
+    """Summarize rated and unrated tickets and distribute scores for the selected cohort."""
+    raise NotImplementedError
