@@ -24,6 +24,9 @@ class TicketOverview:
     closed_tickets: int | None
     avg_first_response_minutes: Decimal | None
     avg_resolution_minutes: Decimal | None
+    avg_response_minutes: Decimal | None = None
+    sla_violations_count: int | None = None
+    sla_compliance_percent: Decimal | None = None
 
 
 async def read_ticket_overview(
