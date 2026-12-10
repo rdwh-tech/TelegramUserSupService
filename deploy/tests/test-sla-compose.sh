@@ -13,6 +13,7 @@ export REDIS_PASSWORD=sla-compose-test-redis
 export SECRET=sla-compose-test-jwt
 export SLA_DB_PASSWORD='test+s!a%:@/password'
 export SLA_BACKGROUND_ENABLED=true
+unset SLA_AMQP_URL
 
 cleanup() {
     local status=$?

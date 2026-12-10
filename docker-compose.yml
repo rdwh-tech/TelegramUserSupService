@@ -122,18 +122,57 @@ services:
       timeout: 3s
       retries: 20
 
-
   sla-db-setup:
     image: postgres:16.6-alpine
-    command: ["sh", "-ec", "echo 'SLA database setup is not implemented' >&2; exit 1"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      SLA_DB_PASSWORD: ${SLA_DB_PASSWORD:-}
+    volumes:
+      - ./deploy/postgres/setup-sla-login.sql:/setup-sla-login.sql:ro
+    command: ["psql", "-X", "-w", "-f", "/setup-sla-login.sql"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
 
   sla-migrate:
-    image: postgres:16.6-alpine
-    command: ["sh", "-ec", "echo 'SLA migrations are not connected' >&2; exit 1"]
+    build: &sla_build
+      context: ./sla
+      dockerfile: Dockerfile
+    environment: &sla_database
+      SLA_DB_NAME: ${POSTGRES_DB}
+      SLA_DB_PASSWORD: ${SLA_DB_PASSWORD:-}
+    command: ["python", "-m", "compose_entrypoint", "alembic", "upgrade", "head"]
+    depends_on:
+      sla-db-setup:
+        condition: service_completed_successfully
+    restart: "no"
 
   sla:
-    image: postgres:16.6-alpine
-    command: ["sh", "-ec", "echo 'SLA Compose startup is not implemented' >&2; exit 1"]
+    build: *sla_build
+    restart: unless-stopped
+    environment:
+      <<: *sla_database
+      SLA_AMQP_URL: ${SLA_AMQP_URL:-amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/}
+      SLA_BACKGROUND_ENABLED: ${SLA_BACKGROUND_ENABLED:-true}
+    command: ["python", "-m", "compose_entrypoint", "python", "-m", "main"]
+    expose:
+      - "8090"
+    depends_on:
+      sla-migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8090/ready', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    stop_grace_period: 30s
 
 volumes:
   postgres_data:
