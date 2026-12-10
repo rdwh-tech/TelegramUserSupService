@@ -5,7 +5,10 @@ repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 initial_password="test s'la%:74"
 rotated_password='test-sla-rotated-75'
 
-postgres_container="$(docker run --rm -d -e POSTGRES_PASSWORD=sla-bootstrap-test-admin postgres:16.6-alpine)"
+postgres_container="$(docker run --rm -d \
+    -e POSTGRES_PASSWORD=sla-bootstrap-test-admin \
+    -e POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 \
+    postgres:16.6-alpine)"
 trap 'docker stop "$postgres_container" >/dev/null' EXIT
 
 for attempt in {1..30}; do
