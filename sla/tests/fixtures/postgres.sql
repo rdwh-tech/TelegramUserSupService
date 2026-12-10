@@ -83,89 +83,56 @@ CREATE POLICY tenant_isolation ON public.ticket_sla_metrics USING (EXISTS (
       AND t.company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid
 ));
 
--- Source tickets and metrics for the dashboard's reporting cohort.
-INSERT INTO public.tickets (id, company_id, created_at, status, assigned_operator_id, last_operator_id)
-VALUES
-    ('00000000-0000-0000-0000-0000000004b1', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 09:00+00', 'new', NULL, NULL),
-    ('00000000-0000-0000-0000-0000000004b2', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 10:00+00', 'in_progress', '00000000-0000-0000-0000-00000000076c', NULL),
-    ('00000000-0000-0000-0000-0000000004b3', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 11:00+00', 'waiting_client', '00000000-0000-0000-0000-00000000076d', NULL),
-    ('00000000-0000-0000-0000-0000000004b4', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 12:00+00', 'closed', NULL, '00000000-0000-0000-0000-00000000076c'),
-    ('00000000-0000-0000-0000-0000000004b5', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 08:59+00', 'closed', NULL, '00000000-0000-0000-0000-00000000076c'),
-    ('00000000-0000-0000-0000-0000000004b6', '00000000-0000-0000-0000-0000000004b0', '2026-12-08 12:01+00', 'closed', NULL, '00000000-0000-0000-0000-00000000076c'),
-    ('00000000-0000-0000-0000-000000000515', '00000000-0000-0000-0000-000000000514', '2026-12-08 10:00+00', 'closed', NULL, '00000000-0000-0000-0000-00000000076c');
+-- Source columns and users required for operator reporting.
+ALTER TABLE public.tickets
+    ADD COLUMN created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ADD COLUMN status text NOT NULL DEFAULT 'new',
+    ADD COLUMN last_operator_id uuid;
+GRANT SELECT (created_at, status, last_operator_id) ON public.tickets TO analytics_svc;
 
-INSERT INTO public.ticket_sla_metrics (
-    ticket_id, frt_deadline, ttr_deadline, actual_frt_minutes, actual_ttr_minutes, sla_status
-) VALUES
-    ('00000000-0000-0000-0000-0000000004b2', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 4, NULL, 'ok'),
-    ('00000000-0000-0000-0000-0000000004b3', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 8, NULL, 'ok'),
-    ('00000000-0000-0000-0000-0000000004b4', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 12, 42, 'ok'),
-    ('00000000-0000-0000-0000-0000000004b5', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 100, 200, 'ok'),
-    ('00000000-0000-0000-0000-0000000004b6', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 100, 200, 'ok'),
-    ('00000000-0000-0000-0000-000000000515', '2026-12-08 12:00+00', '2026-12-08 13:00+00', 100, 200, 'ok');
+CREATE TABLE public.users (id uuid PRIMARY KEY, company_id uuid, role text NOT NULL);
+GRANT SELECT (id, company_id, role) ON public.users TO analytics_svc;
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON public.users
+    USING (company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid);
 
-UPDATE public.ticket_sla_metrics
-SET is_frt_breached = TRUE, is_sla_violated = TRUE, sla_status = 'breached'
-WHERE ticket_id = '00000000-0000-0000-0000-0000000004b3';
+INSERT INTO public.users (id, company_id, role) VALUES
+    ('00000000-0000-0000-0000-000000000835', '00000000-0000-0000-0000-000000000834', 'operator_l1'),
+    ('00000000-0000-0000-0000-000000000836', '00000000-0000-0000-0000-000000000834', 'operator_l2'),
+    ('00000000-0000-0000-0000-000000000837', '00000000-0000-0000-0000-000000000834', 'admin'),
+    ('00000000-0000-0000-0000-000000000899', '00000000-0000-0000-0000-000000000898', 'operator_l1');
 
-CREATE TABLE public.ticket_cycles (
-    ticket_id uuid NOT NULL REFERENCES public.tickets(id),
-    cycle_number integer NOT NULL,
-    escalated_at timestamptz,
-    PRIMARY KEY (ticket_id, cycle_number)
-);
+INSERT INTO public.tickets (id, company_id, created_at, status, last_operator_id) VALUES
+    ('00000000-0000-0000-0000-00000000083f', '00000000-0000-0000-0000-000000000834', '2026-12-08 09:00+00', 'closed', '00000000-0000-0000-0000-000000000835'),
+    ('00000000-0000-0000-0000-000000000840', '00000000-0000-0000-0000-000000000834', '2026-12-08 12:00+00', 'closed', '00000000-0000-0000-0000-000000000835'),
+    ('00000000-0000-0000-0000-000000000841', '00000000-0000-0000-0000-000000000834', '2026-12-08 12:01+00', 'closed', '00000000-0000-0000-0000-000000000835'),
+    ('00000000-0000-0000-0000-000000000842', '00000000-0000-0000-0000-000000000834', '2026-12-08 10:00+00', 'waiting_client', '00000000-0000-0000-0000-000000000836'),
+    ('00000000-0000-0000-0000-000000000843', '00000000-0000-0000-0000-000000000834', '2026-12-08 10:00+00', 'closed', '00000000-0000-0000-0000-000000000837'),
+    ('00000000-0000-0000-0000-000000000844', '00000000-0000-0000-0000-000000000834', '2026-12-08 10:00+00', 'closed', NULL),
+    ('00000000-0000-0000-0000-0000000008a3', '00000000-0000-0000-0000-000000000898', '2026-12-08 10:00+00', 'closed', '00000000-0000-0000-0000-000000000899');
+
+ALTER TABLE public.tickets ADD COLUMN assigned_operator_id uuid;
+GRANT SELECT (assigned_operator_id) ON public.tickets TO analytics_svc;
+UPDATE public.tickets SET assigned_operator_id = '00000000-0000-0000-0000-000000000835'
+WHERE id = '00000000-0000-0000-0000-000000000842';
+
 CREATE TABLE public.ticket_ratings (
-    ticket_id uuid PRIMARY KEY REFERENCES public.tickets(id),
-    score smallint NOT NULL CHECK (score BETWEEN 1 AND 5),
-    rated_at timestamptz NOT NULL,
-    comment text
+    ticket_id uuid PRIMARY KEY REFERENCES public.tickets(id), score smallint NOT NULL,
+    rated_at timestamptz NOT NULL
 );
-GRANT SELECT ON public.ticket_cycles TO analytics_svc;
 GRANT SELECT (ticket_id, score, rated_at) ON public.ticket_ratings TO analytics_svc;
-ALTER TABLE public.ticket_cycles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ticket_ratings ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON public.ticket_cycles USING (EXISTS (
-    SELECT 1 FROM public.tickets WHERE tickets.id = ticket_cycles.ticket_id
-));
 CREATE POLICY tenant_isolation ON public.ticket_ratings USING (EXISTS (
     SELECT 1 FROM public.tickets WHERE tickets.id = ticket_ratings.ticket_id
 ));
 
-INSERT INTO public.tickets (id, company_id, created_at, status, escalated_at) VALUES
-    ('00000000-0000-0000-0000-000000000579', '00000000-0000-0000-0000-000000000578', '2026-12-08 09:00+00', 'closed', NULL),
-    ('00000000-0000-0000-0000-00000000057a', '00000000-0000-0000-0000-000000000578', '2026-12-08 10:00+00', 'closed', NULL),
-    ('00000000-0000-0000-0000-00000000057b', '00000000-0000-0000-0000-000000000578', '2026-12-08 11:00+00', 'in_progress', '2026-12-08 11:10+00'),
-    ('00000000-0000-0000-0000-00000000057c', '00000000-0000-0000-0000-000000000578', '2026-12-08 08:59+00', 'closed', NULL),
-    ('00000000-0000-0000-0000-00000000057d', '00000000-0000-0000-0000-000000000578', '2026-12-08 12:00+00', 'new', NULL);
-INSERT INTO public.ticket_cycles (ticket_id, cycle_number, escalated_at) VALUES
-    ('00000000-0000-0000-0000-000000000579', 1, '2026-12-08 09:20+00'),
-    ('00000000-0000-0000-0000-000000000579', 2, NULL),
-    ('00000000-0000-0000-0000-00000000057a', 1, NULL);
+INSERT INTO public.ticket_sla_metrics
+    (ticket_id, frt_deadline, ttr_deadline, actual_frt_minutes, is_sla_violated, sla_status)
+VALUES
+    ('00000000-0000-0000-0000-00000000083f', '2026-12-08 13:00+00', '2026-12-08 14:00+00', 6, FALSE, 'ok'),
+    ('00000000-0000-0000-0000-000000000842', '2026-12-08 13:00+00', '2026-12-08 14:00+00', 10, TRUE, 'breached');
 INSERT INTO public.ticket_ratings (ticket_id, score, rated_at) VALUES
-    ('00000000-0000-0000-0000-000000000579', 5, '2026-12-08 18:00+00'),
-    ('00000000-0000-0000-0000-00000000057a', 4, '2026-12-08 18:00+00'),
-    ('00000000-0000-0000-0000-00000000057b', 2, '2026-12-08 18:00+00'),
-    ('00000000-0000-0000-0000-00000000057c', 1, '2026-12-08 18:00+00');
-
-UPDATE public.tickets SET last_operator_id = '00000000-0000-0000-0000-000000000776'
-WHERE id = '00000000-0000-0000-0000-000000000579';
-UPDATE public.tickets SET assigned_operator_id = '00000000-0000-0000-0000-000000000776'
-WHERE id = '00000000-0000-0000-0000-00000000057d';
-
--- Reporting buckets with gaps, a month boundary and a partially selected day.
-INSERT INTO public.tickets (id, company_id, created_at, status) VALUES
-    ('00000000-0000-0000-0000-0000000005dd', '00000000-0000-0000-0000-0000000005dc', '2026-12-01 00:30+00', 'new'),
-    ('00000000-0000-0000-0000-0000000005de', '00000000-0000-0000-0000-0000000005dc', '2026-12-09 00:15+00', 'in_progress'),
-    ('00000000-0000-0000-0000-0000000005df', '00000000-0000-0000-0000-0000000005dc', '2026-12-09 09:00+00', 'waiting_client'),
-    ('00000000-0000-0000-0000-0000000005e0', '00000000-0000-0000-0000-0000000005dc', '2026-12-18 07:00+00', 'closed'),
-    ('00000000-0000-0000-0000-0000000005e1', '00000000-0000-0000-0000-0000000005dc', '2027-01-02 00:01+00', 'new'),
-    ('00000000-0000-0000-0000-0000000005e2', '00000000-0000-0000-0000-0000000005dc', '2027-01-02 00:05+00', 'new'),
-    ('00000000-0000-0000-0000-0000000005e3', '00000000-0000-0000-0000-0000000005dc', '2027-01-02 00:06+00', 'new'),
-    ('00000000-0000-0000-0000-0000000005e4', '00000000-0000-0000-0000-0000000005dc', '2026-12-01 00:10+00', 'new');
-
-INSERT INTO public.ticket_sla_metrics (
-    ticket_id, frt_deadline, ttr_deadline, actual_frt_minutes, actual_ttr_minutes, sla_status
-) VALUES
-    ('00000000-0000-0000-0000-0000000005de', '2027-01-02 01:00+00', '2027-01-02 02:00+00', 8, NULL, 'ok'),
-    ('00000000-0000-0000-0000-0000000005df', '2027-01-02 01:00+00', '2027-01-02 02:00+00', 12, NULL, 'ok'),
-    ('00000000-0000-0000-0000-0000000005e0', '2027-01-02 01:00+00', '2027-01-02 02:00+00', 30, 56, 'ok');
+    ('00000000-0000-0000-0000-00000000083f', 5, '2026-12-08 18:00+00'),
+    ('00000000-0000-0000-0000-000000000840', 4, '2026-12-08 18:00+00'),
+    ('00000000-0000-0000-0000-000000000841', 1, '2026-12-08 18:00+00'),
+    ('00000000-0000-0000-0000-000000000844', 2, '2026-12-08 18:00+00');
