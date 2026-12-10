@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
@@ -7,24 +6,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from deadline_scheduler import next_timer_check
-from event_publisher import OutgoingSLAEvent, build_sla_breached, enqueue_sla_events
+from event_publisher import build_metrics_updated, build_sla_breached, enqueue_sla_events, read_metrics_update_fields
 from metrics_persistence import read_ticket_timers, store_ticket_metrics
-from sla_math import SLAResult
 from working_hours import next_working_start
-
-
-def _build_deadline_update(
-    *, company_id: UUID, ticket_id: UUID, correlation_id: UUID, calculated_at: datetime,
-    result: SLAResult, previous_fields: Mapping[str, object] | None,
-) -> OutgoingSLAEvent | None:
-    """Build the metrics notification for a meaningful scheduler update."""
-    raise NotImplementedError
 
 
 async def process_ticket_deadline(
     connection: AsyncConnection, ticket_id: UUID, now: datetime, *, company_id: UUID,
 ) -> datetime | None:
-    """Persist metrics and any newly detected deadline breaches for a locked ticket."""
+    """Persist metrics and notifications from a scheduled check of a locked ticket."""
     identifiers = {"company_id": company_id, "ticket_id": ticket_id}
     state = await connection.execute(text("""
         SELECT status, cycle_started_at, escalated_at, first_response_at, closed_at,
@@ -42,6 +32,7 @@ async def process_ticket_deadline(
     if not timers.schedule.shifts:
         return None
 
+    previous_fields = await read_metrics_update_fields(connection, **identifiers)
     result = timers.calculate(now)
     stored = await store_ticket_metrics(connection, **identifiers, result=result, calculated_at=now)
     if stored:
@@ -52,7 +43,7 @@ async def process_ticket_deadline(
             ("ttr", ttr_new, result.ttr.deadline),
         )
         correlation_id = uuid4()
-        events = [
+        breach_events = [
             build_sla_breached(
                 **identifiers,
                 event_id=uuid4(), correlation_id=correlation_id, metric=metric,
@@ -63,14 +54,13 @@ async def process_ticket_deadline(
             for metric, newly_breached, deadline in breaches
             if newly_breached and deadline is not None
         ]
-        metrics_update = _build_deadline_update(
-            **identifiers, correlation_id=correlation_id, calculated_at=now,
-            result=result, previous_fields=None,
+        metrics_update = build_metrics_updated(
+            **identifiers, event_id=uuid4(), correlation_id=correlation_id, calculated_at=now,
+            result=result, previous_fields=previous_fields,
         )
-        await enqueue_sla_events(
-            connection, company_id=company_id, events=[*events, metrics_update] if metrics_update else events,
-        )
-        if events:
+        events = [*breach_events, metrics_update] if metrics_update is not None else breach_events
+        await enqueue_sla_events(connection, company_id=company_id, events=events)
+        if breach_events:
             await connection.execute(text("""
                 UPDATE analytics.ticket_state
                 SET frt_breach_notified = frt_breach_notified OR :frt,
