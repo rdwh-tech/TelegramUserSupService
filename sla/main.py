@@ -8,7 +8,8 @@ from aio_pika.abc import AbstractRobustChannel
 from aio_pika.exceptions import AMQPError
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from pydantic import Field, SecretStr
+from httpx import AsyncClient
+from pydantic import AliasChoices, AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -18,14 +19,18 @@ from background_workers import running_sla_workers
 from broker import declare_analytics_topology, rabbitmq_connection
 from consumer_worker import running_event_consumer
 from database import analytics_transaction, create_db_engine
+from reconciliation_worker import running_reconciliation
 from log_format import JsonFormatter
+from session_cache import SessionCache
+from session_middleware import SessionMiddleware
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="SLA_")
+    model_config = SettingsConfigDict(env_prefix="SLA_", validate_by_name=True)
 
     host: str = "127.0.0.1"
     port: int = Field(default=8090, ge=1, le=65535)
+    reconcile_interval_seconds: float = Field(default=600, gt=0, allow_inf_nan=False)
     db_dsn: SecretStr | None = None
     amqp_url: SecretStr | None = None
     background_enabled: bool = False
@@ -56,6 +61,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             if config.background_enabled and engine is not None and broker is not None:
                 await resources.enter_async_context(running_sla_workers(engine, broker))
+                await resources.enter_async_context(
+                    running_reconciliation(engine, interval_seconds=config.reconcile_interval_seconds)
+                )
+
+            session_cache = None
+            if config.api_base_url is not None:
+                http_client = await resources.enter_async_context(
+                    AsyncClient(base_url=str(config.api_base_url), trust_env=False),
+                )
+                session_cache = SessionCache(http_client, ttl_seconds=config.auth_cache_ttl)
 
             consumer = None
             if engine is not None and broker is not None:
@@ -66,6 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield {"db_engine": engine, "broker_channel": broker_channel, "event_consumer": consumer}
 
     app = FastAPI(title="Support SLA", lifespan=lifespan)
+    app.add_middleware(SessionMiddleware)
 
     @app.get("/health")
     def health() -> dict[str, str]:

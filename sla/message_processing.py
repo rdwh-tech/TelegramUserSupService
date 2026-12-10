@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from working_hours import WorkingSchedule, working_minutes
+from working_hours import schedule_from_snapshot, working_minutes
 
 
 type MessageSender = Literal["client", "operator", "system"]
@@ -80,15 +80,7 @@ async def close_client_waits(connection: AsyncConnection, message: MessageForSLA
     if not waits:
         return 0
 
-    snapshot = ticket["schedule"]
-    schedule = WorkingSchedule(
-        timezone=snapshot["timezone"],
-        shifts={
-            day["day_of_week"]: (time.fromisoformat(day["start_time"]), time.fromisoformat(day["end_time"]))
-            for day in snapshot["days"]
-            if day["is_working_day"]
-        },
-    )
+    schedule = schedule_from_snapshot(ticket["schedule"])
     await connection.execute(text("""
         UPDATE analytics.response_times
         SET answered_at = :reply_at, wait_minutes = :wait_minutes
