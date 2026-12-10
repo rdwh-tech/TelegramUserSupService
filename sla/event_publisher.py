@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -43,9 +43,11 @@ def build_metrics_updated(
     result: SLAResult,
     previous: SLAResult | None = None,
     ticket_just_closed: bool = False,
+    previous_fields: Mapping[str, object] | None = None,
 ) -> OutgoingSLAEvent | None:
     fields = _metrics_fields(result)
-    if previous is not None and not ticket_just_closed and fields == _metrics_fields(previous):
+    baseline = _metrics_fields(previous) if previous is not None else previous_fields
+    if not ticket_just_closed and fields == baseline:
         return None
 
     return _build_event(
@@ -60,6 +62,31 @@ def build_metrics_updated(
             "calculated_at": _timestamp(calculated_at),
         },
     )
+
+
+async def read_metrics_update_fields(
+    connection: AsyncConnection, *, company_id: UUID, ticket_id: UUID,
+) -> dict[str, object] | None:
+    """Load the fields that were last persisted for the metrics notification."""
+    result = await connection.execute(text("""
+        SELECT metrics.frt_deadline, metrics.ttr_deadline,
+               metrics.actual_frt_minutes, metrics.actual_ttr_minutes,
+               metrics.is_frt_breached, metrics.is_ttr_breached, metrics.is_sla_violated, metrics.sla_status
+        FROM public.ticket_sla_metrics AS metrics
+        JOIN public.tickets AS ticket ON ticket.id = metrics.ticket_id
+        WHERE ticket.id = :ticket_id AND ticket.company_id = :company_id
+    """), {"company_id": company_id, "ticket_id": ticket_id})
+    row = result.mappings().one_or_none()
+    if row is None:
+        return None
+
+    return {
+        **row,
+        "frt_deadline": _timestamp(row["frt_deadline"]),
+        "ttr_deadline": _timestamp(row["ttr_deadline"]),
+        "actual_frt_minutes": _round_minutes(row["actual_frt_minutes"]),
+        "actual_ttr_minutes": _round_minutes(row["actual_ttr_minutes"]),
+    }
 
 
 def build_sla_breached(
@@ -282,7 +309,7 @@ def _metrics_fields(result: SLAResult) -> dict[str, object]:
     }
 
 
-def _round_minutes(minutes: float | None) -> float | None:
+def _round_minutes(minutes: Decimal | float | None) -> float | None:
     if minutes is None:
         return None
     return float(Decimal(str(minutes)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
