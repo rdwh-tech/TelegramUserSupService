@@ -58,3 +58,10 @@ CREATE POLICY tenant_isolation ON public.ticket_sla_metrics USING (EXISTS (
     SELECT 1 FROM public.tickets t WHERE t.id = ticket_sla_metrics.ticket_id
       AND t.company_id = NULLIF(current_setting('app.current_company_id', true), '')::uuid
 ));
+
+-- Tickets dedicated to the SLA status read tests.
+INSERT INTO public.tickets (id, company_id) VALUES
+    ('00000000-0000-0000-0000-000000000bb9', '00000000-0000-0000-0000-000000000001'),
+    ('00000000-0000-0000-0000-000000000bba', '00000000-0000-0000-0000-000000000001'),
+    ('00000000-0000-0000-0000-000000000bbb', '00000000-0000-0000-0000-000000000002'),
+    ('00000000-0000-0000-0000-000000000bbd', '00000000-0000-0000-0000-000000000001');
