@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from background_workers import running_sla_workers
 from broker import declare_analytics_topology, rabbitmq_connection
 from database import analytics_transaction, create_db_engine
+from reconciliation_worker import running_reconciliation
 from log_format import JsonFormatter
 
 
@@ -25,6 +26,7 @@ class Settings(BaseSettings):
 
     host: str = "127.0.0.1"
     port: int = Field(default=8090, ge=1, le=65535)
+    reconcile_interval_seconds: float = Field(default=600, gt=0, allow_inf_nan=False)
     db_dsn: SecretStr | None = None
     amqp_url: SecretStr | None = None
     background_enabled: bool = False
@@ -54,6 +56,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             if config.background_enabled and engine is not None and broker is not None:
                 await resources.enter_async_context(running_sla_workers(engine, broker))
+                await resources.enter_async_context(
+                    running_reconciliation(engine, interval_seconds=config.reconcile_interval_seconds)
+                )
 
             yield {"db_engine": engine, "broker_channel": broker_channel}
 
