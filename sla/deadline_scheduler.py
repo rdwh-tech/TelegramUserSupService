@@ -95,6 +95,16 @@ async def run_deadline_scheduler(
     *,
     interval_seconds: float = 15,
 ) -> None:
+    """Run deadline checks until the application stops the worker."""
+    await run_periodic_sweep(run_sweep, stop, interval_seconds=interval_seconds)
+
+
+async def run_periodic_sweep(
+    run_sweep: Callable[[datetime], Awaitable[None]],
+    stop: asyncio.Event,
+    *,
+    interval_seconds: float,
+) -> None:
     """Run sweeps without overlap and finish the active sweep on shutdown."""
     if not isfinite(interval_seconds) or interval_seconds <= 0:
         raise ValueError("interval_seconds must be finite and positive")
@@ -105,7 +115,7 @@ async def run_deadline_scheduler(
         try:
             await run_sweep(datetime.now(UTC))
         except Exception:
-            logger.exception("SLA deadline sweep failed")
+            logger.exception("SLA periodic sweep failed")
 
         try:
             await asyncio.wait_for(stop.wait(), timeout=max(0.0, next_start - loop.time()))
