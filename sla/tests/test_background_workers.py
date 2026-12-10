@@ -124,12 +124,17 @@ def test_fastapi_starts_workers_only_when_enabled(monkeypatch: pytest.MonkeyPatc
         yield
         calls.append("workers stopped")
 
+    @asynccontextmanager
+    async def consumer(db, amqp, *, prefetch_count):
+        yield Mock()
+
     engine.dispose = dispose
     monkeypatch.setenv("SLA_BACKGROUND_ENABLED", str(enabled).lower())
     monkeypatch.setattr(main, "create_db_engine", lambda _: engine)
     monkeypatch.setattr(main, "rabbitmq_connection", broker_connection)
     monkeypatch.setattr(main, "declare_analytics_topology", AsyncMock())
     monkeypatch.setattr(main, "running_sla_workers", workers, raising=False)
+    monkeypatch.setattr(main, "running_event_consumer", consumer, raising=False)
     app = create_app(Settings(
         db_dsn=SecretStr("postgresql://test@localhost/test"),
         amqp_url=SecretStr("amqp://test@localhost/"),
