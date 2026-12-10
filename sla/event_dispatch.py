@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -5,12 +6,18 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from event_consumer import EventEnvelope, EventToApply, InvalidIncomingEvent, decode_event
 from message_rating_events import MessageCreated, apply_message_rating_event, decode_message_rating_event
+from metrics_persistence import recalculate_ticket_metrics
 from ticket_events import apply_ticket_event, decode_ticket_event
 
 
 async def _refresh_event_metrics(connection: AsyncConnection, *, company_id: UUID, ticket_id: UUID) -> None:
     """Persist the current metrics inside the transaction that applied the event."""
-    raise NotImplementedError
+    await recalculate_ticket_metrics(
+        connection,
+        company_id=company_id,
+        ticket_id=ticket_id,
+        calculated_at=datetime.now(UTC),
+    )
 
 
 async def _apply_ticket_event(connection: AsyncConnection, envelope: EventEnvelope) -> None:
