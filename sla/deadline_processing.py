@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
@@ -6,9 +7,18 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from deadline_scheduler import next_timer_check
-from event_publisher import build_sla_breached, enqueue_sla_events
+from event_publisher import OutgoingSLAEvent, build_sla_breached, enqueue_sla_events
 from metrics_persistence import read_ticket_timers, store_ticket_metrics
+from sla_math import SLAResult
 from working_hours import next_working_start
+
+
+def _build_deadline_update(
+    *, company_id: UUID, ticket_id: UUID, correlation_id: UUID, calculated_at: datetime,
+    result: SLAResult, previous_fields: Mapping[str, object] | None,
+) -> OutgoingSLAEvent | None:
+    """Build the metrics notification for a meaningful scheduler update."""
+    raise NotImplementedError
 
 
 async def process_ticket_deadline(
@@ -53,7 +63,13 @@ async def process_ticket_deadline(
             for metric, newly_breached, deadline in breaches
             if newly_breached and deadline is not None
         ]
-        await enqueue_sla_events(connection, company_id=company_id, events=events)
+        metrics_update = _build_deadline_update(
+            **identifiers, correlation_id=correlation_id, calculated_at=now,
+            result=result, previous_fields=None,
+        )
+        await enqueue_sla_events(
+            connection, company_id=company_id, events=[*events, metrics_update] if metrics_update else events,
+        )
         if events:
             await connection.execute(text("""
                 UPDATE analytics.ticket_state
