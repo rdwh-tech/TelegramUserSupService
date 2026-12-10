@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -7,17 +8,32 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from event_consumer import EventEnvelope, EventToApply, InvalidIncomingEvent, decode_event
 from message_rating_events import MessageCreated, apply_message_rating_event, decode_message_rating_event
 from metrics_persistence import recalculate_ticket_metrics
+from sla_math import SLAResult
 from ticket_events import apply_ticket_event, decode_ticket_event
 
 
-async def _refresh_event_metrics(connection: AsyncConnection, *, company_id: UUID, ticket_id: UUID) -> None:
+async def _enqueue_metrics_update(
+    connection: AsyncConnection, *, envelope: EventEnvelope, ticket_id: UUID,
+    calculated_at: datetime, result: SLAResult, previous_fields: Mapping[str, object] | None,
+) -> None:
+    """Add a metrics notification to the outbox if public fields changed."""
+    raise NotImplementedError
+
+
+async def _refresh_event_metrics(connection: AsyncConnection, *, envelope: EventEnvelope, ticket_id: UUID) -> None:
     """Persist the current metrics inside the transaction that applied the event."""
-    await recalculate_ticket_metrics(
+    calculated_at = datetime.now(UTC)
+    result = await recalculate_ticket_metrics(
         connection,
-        company_id=company_id,
+        company_id=envelope.company_id,
         ticket_id=ticket_id,
-        calculated_at=datetime.now(UTC),
+        calculated_at=calculated_at,
     )
+    if result is not None:
+        await _enqueue_metrics_update(
+            connection, envelope=envelope, ticket_id=ticket_id,
+            calculated_at=calculated_at, result=result, previous_fields=None,
+        )
 
 
 async def _apply_ticket_event(connection: AsyncConnection, envelope: EventEnvelope) -> None:
@@ -33,7 +49,7 @@ async def _apply_ticket_event(connection: AsyncConnection, envelope: EventEnvelo
 
     assert operation is not None, "registered ticket event must have a decoder"
     if await apply_ticket_event(connection, operation):
-        await _refresh_event_metrics(connection, company_id=operation.company_id, ticket_id=operation.ticket_id)
+        await _refresh_event_metrics(connection, envelope=envelope, ticket_id=operation.ticket_id)
 
 
 async def _apply_message_or_rating(connection: AsyncConnection, envelope: EventEnvelope) -> None:
@@ -48,7 +64,7 @@ async def _apply_message_or_rating(connection: AsyncConnection, envelope: EventE
     applied = await apply_message_rating_event(connection, operation)
     if applied and isinstance(operation, MessageCreated):
         await _refresh_event_metrics(
-            connection, company_id=operation.data.company_id, ticket_id=operation.data.ticket_id,
+            connection, envelope=envelope, ticket_id=operation.data.ticket_id,
         )
 
 
