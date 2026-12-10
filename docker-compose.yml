@@ -122,6 +122,19 @@ services:
       timeout: 3s
       retries: 20
 
+
+  sla-db-setup:
+    image: postgres:16.6-alpine
+    command: ["sh", "-ec", "echo 'SLA database setup is not implemented' >&2; exit 1"]
+
+  sla-migrate:
+    image: postgres:16.6-alpine
+    command: ["sh", "-ec", "echo 'SLA migrations are not connected' >&2; exit 1"]
+
+  sla:
+    image: postgres:16.6-alpine
+    command: ["sh", "-ec", "echo 'SLA Compose startup is not implemented' >&2; exit 1"]
+
 volumes:
   postgres_data:
   rabbitmq_data:
