@@ -1,9 +1,16 @@
+from uuid import UUID
+
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from event_consumer import EventEnvelope, EventToApply, InvalidIncomingEvent, decode_event
-from message_rating_events import apply_message_rating_event, decode_message_rating_event
+from message_rating_events import MessageCreated, apply_message_rating_event, decode_message_rating_event
 from ticket_events import apply_ticket_event, decode_ticket_event
+
+
+async def _refresh_event_metrics(connection: AsyncConnection, *, company_id: UUID, ticket_id: UUID) -> None:
+    """Persist the current metrics inside the transaction that applied the event."""
+    raise NotImplementedError
 
 
 async def _apply_ticket_event(connection: AsyncConnection, envelope: EventEnvelope) -> None:
@@ -18,7 +25,8 @@ async def _apply_ticket_event(connection: AsyncConnection, envelope: EventEnvelo
         raise InvalidIncomingEvent("ticket event payload failed validation") from error
 
     assert operation is not None, "registered ticket event must have a decoder"
-    await apply_ticket_event(connection, operation)
+    if await apply_ticket_event(connection, operation):
+        await _refresh_event_metrics(connection, company_id=operation.company_id, ticket_id=operation.ticket_id)
 
 
 async def _apply_message_or_rating(connection: AsyncConnection, envelope: EventEnvelope) -> None:
@@ -30,7 +38,11 @@ async def _apply_message_or_rating(connection: AsyncConnection, envelope: EventE
         raise InvalidIncomingEvent("message or rating payload failed validation") from error
 
     assert operation is not None, "registered message or rating event must have a decoder"
-    await apply_message_rating_event(connection, operation)
+    applied = await apply_message_rating_event(connection, operation)
+    if applied and isinstance(operation, MessageCreated):
+        await _refresh_event_metrics(
+            connection, company_id=operation.data.company_id, ticket_id=operation.data.ticket_id,
+        )
 
 
 _HANDLERS = {

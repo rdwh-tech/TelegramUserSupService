@@ -33,7 +33,8 @@ def example(name: str) -> dict:
 def test_dispatches_each_supported_event_to_its_handler(
     monkeypatch: pytest.MonkeyPatch, name: str, operation_type: type, handler: str,
 ) -> None:
-    ticket_handler, message_handler = AsyncMock(), AsyncMock()
+    ticket_handler = AsyncMock(return_value=False)
+    message_handler = AsyncMock(return_value=False)
     monkeypatch.setattr(event_dispatch, "apply_ticket_event", ticket_handler, raising=False)
     monkeypatch.setattr(event_dispatch, "apply_message_rating_event", message_handler, raising=False)
     selected, other = (
