@@ -86,3 +86,29 @@ INSERT INTO public.tickets (id, company_id, created_at, status, last_operator_id
     ('00000000-0000-0000-0000-000000000843', '00000000-0000-0000-0000-000000000834', '2026-12-08 10:00+00', 'closed', '00000000-0000-0000-0000-000000000837'),
     ('00000000-0000-0000-0000-000000000844', '00000000-0000-0000-0000-000000000834', '2026-12-08 10:00+00', 'closed', NULL),
     ('00000000-0000-0000-0000-0000000008a3', '00000000-0000-0000-0000-000000000898', '2026-12-08 10:00+00', 'closed', '00000000-0000-0000-0000-000000000899');
+
+ALTER TABLE public.tickets ADD COLUMN assigned_operator_id uuid;
+GRANT SELECT (assigned_operator_id) ON public.tickets TO analytics_svc;
+UPDATE public.tickets SET assigned_operator_id = '00000000-0000-0000-0000-000000000835'
+WHERE id = '00000000-0000-0000-0000-000000000842';
+
+CREATE TABLE public.ticket_ratings (
+    ticket_id uuid PRIMARY KEY REFERENCES public.tickets(id), score smallint NOT NULL,
+    rated_at timestamptz NOT NULL
+);
+GRANT SELECT (ticket_id, score, rated_at) ON public.ticket_ratings TO analytics_svc;
+ALTER TABLE public.ticket_ratings ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON public.ticket_ratings USING (EXISTS (
+    SELECT 1 FROM public.tickets WHERE tickets.id = ticket_ratings.ticket_id
+));
+
+INSERT INTO public.ticket_sla_metrics
+    (ticket_id, frt_deadline, ttr_deadline, actual_frt_minutes, is_sla_violated, sla_status)
+VALUES
+    ('00000000-0000-0000-0000-00000000083f', '2026-12-08 13:00+00', '2026-12-08 14:00+00', 6, FALSE, 'ok'),
+    ('00000000-0000-0000-0000-000000000842', '2026-12-08 13:00+00', '2026-12-08 14:00+00', 10, TRUE, 'breached');
+INSERT INTO public.ticket_ratings (ticket_id, score, rated_at) VALUES
+    ('00000000-0000-0000-0000-00000000083f', 5, '2026-12-08 18:00+00'),
+    ('00000000-0000-0000-0000-000000000840', 4, '2026-12-08 18:00+00'),
+    ('00000000-0000-0000-0000-000000000841', 1, '2026-12-08 18:00+00'),
+    ('00000000-0000-0000-0000-000000000844', 2, '2026-12-08 18:00+00');

@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import text
@@ -37,3 +38,27 @@ async def read_operator_closed_tickets(
         "operator_id": operator_id,
     })
     return [OperatorClosedTickets(operator_id, count) for operator_id, count in rows]
+
+
+@dataclass(frozen=True)
+class OperatorCSAT:
+    average: Decimal
+    positive_percent: Decimal
+    rated_count: int
+
+
+@dataclass(frozen=True)
+class OperatorStats:
+    operator_id: UUID
+    closed_tickets: int
+    avg_first_response_minutes: Decimal | None
+    csat: OperatorCSAT | None
+    sla_compliance_percent: Decimal | None
+
+
+async def read_operator_stats(
+    connection: AsyncConnection, *, company_id: UUID, from_at: datetime, to_at: datetime,
+    operator_id: UUID | None = None,
+) -> list[OperatorStats]:
+    """Summarize workload, SLA and attributed ratings for company operators."""
+    raise NotImplementedError
