@@ -1,4 +1,4 @@
-from asyncio import timeout
+from asyncio import Task, timeout
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from copy import deepcopy
@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from background_workers import running_sla_workers
 from broker import declare_analytics_topology, rabbitmq_connection
+from consumer_worker import running_event_consumer
 from database import analytics_transaction, create_db_engine
 from reconciliation_worker import running_reconciliation
 from log_format import JsonFormatter
@@ -33,24 +34,14 @@ class Settings(BaseSettings):
     db_dsn: SecretStr | None = None
     amqp_url: SecretStr | None = None
     background_enabled: bool = False
-    api_base_url: AnyHttpUrl | None = Field(
-        default=None, validation_alias=AliasChoices("SLA_API_BASE_URL", "API_BASE_URL"),
-    )
-    auth_cache_ttl: float = Field(
-        default=60, ge=0, le=60, validation_alias=AliasChoices("SLA_AUTH_CACHE_TTL", "AUTH_CACHE_TTL"),
-    )
-
-    @field_validator("auth_cache_ttl", mode="before")
-    @classmethod
-    def parse_auth_cache_ttl(cls, value: object) -> object:
-        return value.strip().removesuffix("s") if isinstance(value, str) else value
+    events_prefetch: int = Field(default=10, ge=1, le=65535)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(
         _app: FastAPI,
-    ) -> AsyncIterator[dict[str, AsyncEngine | AbstractRobustChannel | SessionCache | None]]:
+    ) -> AsyncIterator[dict[str, AsyncEngine | AbstractRobustChannel | Task[None] | None]]:
         config = settings if settings is not None else Settings()
         async with AsyncExitStack() as resources:
             engine = None
@@ -81,7 +72,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
                 session_cache = SessionCache(http_client, ttl_seconds=config.auth_cache_ttl)
 
-            yield {"db_engine": engine, "broker_channel": broker_channel, "session_cache": session_cache}
+            consumer = None
+            if engine is not None and broker is not None:
+                consumer = await resources.enter_async_context(
+                    running_event_consumer(engine, broker, prefetch_count=config.events_prefetch)
+                )
+
+            yield {"db_engine": engine, "broker_channel": broker_channel, "event_consumer": consumer}
 
     app = FastAPI(title="Support SLA", lifespan=lifespan)
     app.add_middleware(SessionMiddleware)
@@ -94,7 +91,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def ready(request: Request) -> JSONResponse:
         engine = request.state.db_engine
         broker_channel = request.state.broker_channel
-        if engine is None or broker_channel is None or broker_channel.is_closed:
+        consumer = request.state.event_consumer
+        if (
+            engine is None or broker_channel is None or broker_channel.is_closed
+            or consumer is None or consumer.done()
+        ):
             return JSONResponse({"status": "not_ready"}, status_code=503)
 
         try:
