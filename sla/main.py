@@ -1,4 +1,4 @@
-from asyncio import timeout
+from asyncio import Task, timeout
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from copy import deepcopy
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from background_workers import running_sla_workers
 from broker import declare_analytics_topology, rabbitmq_connection
+from consumer_worker import running_event_consumer
 from database import analytics_transaction, create_db_engine
 from log_format import JsonFormatter
 
@@ -28,13 +29,14 @@ class Settings(BaseSettings):
     db_dsn: SecretStr | None = None
     amqp_url: SecretStr | None = None
     background_enabled: bool = False
+    events_prefetch: int = Field(default=10, ge=1, le=65535)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(
         _app: FastAPI,
-    ) -> AsyncIterator[dict[str, AsyncEngine | AbstractRobustChannel | None]]:
+    ) -> AsyncIterator[dict[str, AsyncEngine | AbstractRobustChannel | Task[None] | None]]:
         config = settings if settings is not None else Settings()
         async with AsyncExitStack() as resources:
             engine = None
@@ -55,7 +57,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if config.background_enabled and engine is not None and broker is not None:
                 await resources.enter_async_context(running_sla_workers(engine, broker))
 
-            yield {"db_engine": engine, "broker_channel": broker_channel}
+            consumer = None
+            if engine is not None and broker is not None:
+                consumer = await resources.enter_async_context(
+                    running_event_consumer(engine, broker, prefetch_count=config.events_prefetch)
+                )
+
+            yield {"db_engine": engine, "broker_channel": broker_channel, "event_consumer": consumer}
 
     app = FastAPI(title="Support SLA", lifespan=lifespan)
 
@@ -67,7 +75,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def ready(request: Request) -> JSONResponse:
         engine = request.state.db_engine
         broker_channel = request.state.broker_channel
-        if engine is None or broker_channel is None or broker_channel.is_closed:
+        consumer = request.state.event_consumer
+        if (
+            engine is None or broker_channel is None or broker_channel.is_closed
+            or consumer is None or consumer.done()
+        ):
             return JSONResponse({"status": "not_ready"}, status_code=503)
 
         try:
