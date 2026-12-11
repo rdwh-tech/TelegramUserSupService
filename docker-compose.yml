@@ -153,6 +153,11 @@ services:
 
   sla-broker-setup:
     build: *sla_build
+    environment:
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      SLA_AMQP_PASSWORD: ${SLA_AMQP_PASSWORD:-}
+      SLA_AMQP_URL: ${SLA_AMQP_URL:-}
     command: ["python", "-m", "compose_broker_setup"]
     depends_on:
       rabbitmq:
@@ -164,7 +169,8 @@ services:
     restart: unless-stopped
     environment:
       <<: *sla_database
-      SLA_AMQP_URL: ${SLA_AMQP_URL:-amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/}
+      SLA_AMQP_PASSWORD: ${SLA_AMQP_PASSWORD:-}
+      SLA_AMQP_URL: ${SLA_AMQP_URL:-}
       SLA_BACKGROUND_ENABLED: ${SLA_BACKGROUND_ENABLED:-true}
     command: ["python", "-m", "compose_entrypoint", "python", "-m", "main"]
     expose:
