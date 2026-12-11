@@ -246,3 +246,7 @@ jobs:
       - name: Check SLA startup in Docker Compose
         working-directory: .
         run: bash deploy/tests/test-sla-compose.sh
+
+      - name: Check SLA ticket flow through Docker Compose
+        working-directory: .
+        run: bash deploy/tests/test-sla-compose-e2e.sh
