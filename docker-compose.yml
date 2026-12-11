@@ -116,11 +116,82 @@ services:
     depends_on:
       api:
         condition: service_healthy
+      sla:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null"]
       interval: 3s
       timeout: 3s
       retries: 20
+
+  sla-db-setup:
+    image: postgres:16.6-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      SLA_DB_PASSWORD: ${SLA_DB_PASSWORD:-}
+    volumes:
+      - ./deploy/postgres/setup-sla-login.sql:/setup-sla-login.sql:ro
+    command: ["psql", "-X", "-w", "-f", "/setup-sla-login.sql"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  sla-migrate:
+    build: &sla_build
+      context: ./sla
+      dockerfile: Dockerfile
+    environment: &sla_database
+      SLA_DB_NAME: ${POSTGRES_DB}
+      SLA_DB_PASSWORD: ${SLA_DB_PASSWORD:-}
+    command: ["python", "-m", "compose_entrypoint", "alembic", "upgrade", "head"]
+    depends_on:
+      sla-db-setup:
+        condition: service_completed_successfully
+    restart: "no"
+
+  sla-broker-setup:
+    build: *sla_build
+    environment:
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      SLA_AMQP_PASSWORD: ${SLA_AMQP_PASSWORD:-}
+      SLA_AMQP_URL: ${SLA_AMQP_URL:-}
+    command: ["python", "-m", "compose_broker_setup"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: "no"
+
+  sla:
+    build: *sla_build
+    restart: unless-stopped
+    environment:
+      <<: *sla_database
+      SLA_AMQP_PASSWORD: ${SLA_AMQP_PASSWORD:-}
+      SLA_AMQP_URL: ${SLA_AMQP_URL:-}
+      SLA_API_BASE_URL: http://api:8080
+      SLA_BACKGROUND_ENABLED: ${SLA_BACKGROUND_ENABLED:-true}
+    command: ["python", "-m", "compose_entrypoint", "python", "-m", "main"]
+    expose:
+      - "8090"
+    depends_on:
+      sla-migrate:
+        condition: service_completed_successfully
+      sla-broker-setup:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8090/ready', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    stop_grace_period: 30s
 
 volumes:
   postgres_data:
