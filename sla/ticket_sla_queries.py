@@ -35,3 +35,14 @@ async def read_saved_ticket_statuses(
         )
         for row in rows.mappings()
     }
+
+
+async def read_ticket_statuses(
+    connection: AsyncConnection,
+    *,
+    company_id: UUID,
+    ticket_ids: Sequence[UUID],
+    now: datetime,
+) -> dict[UUID, TicketSLAStatus]:
+    """Read saved statuses and calculate any missing statuses from the source database."""
+    raise NotImplementedError
