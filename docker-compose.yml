@@ -151,6 +151,14 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
+  sla-broker-setup:
+    build: *sla_build
+    command: ["python", "-m", "compose_broker_setup"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: "no"
+
   sla:
     build: *sla_build
     restart: unless-stopped
@@ -163,6 +171,8 @@ services:
       - "8090"
     depends_on:
       sla-migrate:
+        condition: service_completed_successfully
+      sla-broker-setup:
         condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
