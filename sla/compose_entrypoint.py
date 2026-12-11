@@ -1,7 +1,10 @@
 import os
 import sys
+from urllib.parse import quote
 
 from sqlalchemy.engine import URL
+
+from compose_broker_setup import SLA_USER
 
 
 def main() -> None:
@@ -20,6 +23,13 @@ def main() -> None:
         port=5432,
         database=os.environ["SLA_DB_NAME"],
     ).render_as_string(hide_password=False)
+    if "SLA_AMQP_PASSWORD" in os.environ and not os.environ.get("SLA_AMQP_URL"):
+        broker_password = os.environ["SLA_AMQP_PASSWORD"]
+        if not broker_password:
+            raise SystemExit("SLA_AMQP_PASSWORD must be set")
+        os.environ["SLA_AMQP_URL"] = (
+            f"amqp://{SLA_USER}:{quote(broker_password, safe='')}@rabbitmq:5672/"
+        )
     os.execvp(command[0], command)
 
 
