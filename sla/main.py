@@ -18,11 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from background_workers import running_sla_workers
 from broker import declare_analytics_topology, rabbitmq_connection
 from consumer_worker import running_event_consumer
+from dashboard_routes import router as dashboard_router
 from database import analytics_transaction, create_db_engine
 from log_format import JsonFormatter
+from operator_routes import router as operator_router
 from reconciliation_worker import running_reconciliation
 from session_cache import SessionCache
 from session_middleware import SessionMiddleware
+from ticket_sla_routes import router as ticket_sla_router
 
 
 class Settings(BaseSettings):
@@ -98,6 +101,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Support SLA", lifespan=lifespan)
     app.add_middleware(SessionMiddleware)
+    app.include_router(dashboard_router)
+    app.include_router(operator_router)
+    app.include_router(ticket_sla_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:
