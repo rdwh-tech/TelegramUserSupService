@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from art_recovery import restore_response_waits
 from metrics_persistence import recalculate_ticket_metrics
 from reconciliation import ReconciliationCandidate, reconcile_company
+from ticket_source import read_current_ticket_sources
 from ticket_state import EscalationLevel, TicketStatus, calculate_ticket_timing
 
 
@@ -75,53 +76,14 @@ async def _recover_ticket_state(
     if existing is not None and not refresh_existing:
         return
 
-    result = await connection.execute(text("""
-        SELECT ticket.status, ticket.escalation_level, ticket.assigned_operator_id,
-               ticket.updated_at AS source_updated_at,
-               cycle.started_at, cycle.escalated_at, cycle.first_response_at, cycle.closed_at,
-               COALESCE(NULLIF(version.schedule, '[]'::jsonb), (
-                   SELECT jsonb_agg(jsonb_build_object(
-                       'day_of_week', day.day_of_week,
-                       'is_working_day', day.is_working_day,
-                       'start_time', day.start_time,
-                       'end_time', day.end_time,
-                       'timezone', day.timezone
-                   ) ORDER BY day.day_of_week)
-                   FROM public.company_schedules AS day WHERE day.company_id = ticket.company_id
-               ), '[]'::jsonb) AS schedule_days,
-               GREATEST(cycle.started_at, (
-                   SELECT max(history.created_at)
-                   FROM public.ticket_status_history AS history
-                   WHERE history.ticket_id = ticket.id
-               )) AS last_status_event_at,
-               jsonb_build_object(
-                   'policy_id', policy.id, 'version', policy.version,
-                   'l1', jsonb_build_object(
-                       'frt_limit_minutes', policy.frt_limit_minutes_l1,
-                       'ttr_limit_minutes', policy.ttr_limit_minutes_l1,
-                       'art_limit_minutes', policy.art_limit_minutes_l1
-                   ),
-                   'l2', jsonb_build_object(
-                       'frt_limit_minutes', policy.frt_limit_minutes_l2,
-                       'ttr_limit_minutes', policy.ttr_limit_minutes_l2,
-                       'art_limit_minutes', policy.art_limit_minutes_l2
-                   )
-               ) AS policy
-        FROM public.tickets AS ticket
-        JOIN public.ticket_cycles AS cycle
-          ON cycle.ticket_id = ticket.id AND cycle.cycle_number = ticket.current_cycle_number
-        JOIN public.company_sla_policies AS policy
-          ON policy.id = cycle.sla_policy_id AND policy.company_id = ticket.company_id
-        LEFT JOIN public.company_schedule_versions AS version
-          ON version.id = cycle.schedule_version_id AND version.company_id = ticket.company_id
-        WHERE ticket.id = :ticket_id AND ticket.company_id = :company_id
-          AND ticket.updated_at <= :calculated_at
-    """), {**identifiers, "calculated_at": calculated_at})
-    ticket = result.mappings().one_or_none()
+    sources = await read_current_ticket_sources(
+        connection, company_id=company_id, ticket_ids=[candidate.ticket_id], calculated_at=calculated_at,
+    )
+    ticket = sources.get(candidate.ticket_id)
     if ticket is None:
         return
 
-    cycle_started_at = ticket["started_at"]
+    cycle_started_at = ticket["cycle_started_at"]
     same_cycle = existing is not None and existing["cycle_started_at"] == cycle_started_at
     if existing is not None:
         if existing["cycle_started_at"] > cycle_started_at:
@@ -132,11 +94,7 @@ async def _recover_ticket_state(
         ):
             return
 
-    days = ticket["schedule_days"]
-    schedule = {
-        "timezone": days[0]["timezone"] if days else "Europe/Moscow",
-        "days": [{field: value for field, value in day.items() if field != "timezone"} for day in days],
-    }
+    schedule = ticket["schedule"]
     policy = ticket["policy"]
     last_status_event_at = ticket["last_status_event_at"]
     if same_cycle:

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import company_transaction
-from ticket_sla_queries import read_saved_ticket_statuses
+from ticket_sla_queries import read_ticket_statuses
 from ticket_sla_validation import parse_ticket_id, parse_ticket_ids
 
 logger = logging.getLogger(__name__)
@@ -69,7 +69,7 @@ async def _ticket_sla_response(request: Request, raw_ticket_id: str | None = Non
 
     try:
         async with company_transaction(engine, company_id) as connection:
-            statuses = await read_saved_ticket_statuses(
+            statuses = await read_ticket_statuses(
                 connection, company_id=company_id, ticket_ids=ticket_ids, now=datetime.now(UTC),
             )
     except SQLAlchemyError:

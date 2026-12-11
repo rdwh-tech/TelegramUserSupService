@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from metrics_persistence import read_ticket_timers
 from ticket_sla_status import TicketSLAStatus, build_ticket_sla_status
+from ticket_source import read_current_ticket_sources
 
 
 async def read_saved_ticket_statuses(
@@ -35,3 +36,26 @@ async def read_saved_ticket_statuses(
         )
         for row in rows.mappings()
     }
+
+
+async def read_ticket_statuses(
+    connection: AsyncConnection,
+    *,
+    company_id: UUID,
+    ticket_ids: Sequence[UUID],
+    now: datetime,
+) -> dict[UUID, TicketSLAStatus]:
+    """Read saved statuses and calculate any missing statuses from the source database."""
+    statuses = await read_saved_ticket_statuses(connection, company_id=company_id, ticket_ids=ticket_ids, now=now)
+    missing_ids = set(ticket_ids) - statuses.keys()
+    if not missing_ids:
+        return statuses
+
+    sources = await read_current_ticket_sources(
+        connection, company_id=company_id, ticket_ids=missing_ids, calculated_at=now,
+    )
+    for ticket_id, ticket in sources.items():
+        statuses[ticket_id] = build_ticket_sla_status(
+            ticket_id, ticket["escalation_level"], read_ticket_timers(ticket), now=now,
+        )
+    return statuses
