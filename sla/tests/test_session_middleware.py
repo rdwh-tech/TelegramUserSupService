@@ -2,7 +2,7 @@ from uuid import UUID
 
 import httpx
 import pytest
-from fastapi import Request
+from fastapi import APIRouter, Request
 from fastapi.testclient import TestClient
 
 import main
@@ -27,6 +27,9 @@ def build_test_app(monkeypatch, respond, *, configured=True):
         return httpx.AsyncClient(transport=httpx.MockTransport(respond), **kwargs)
 
     monkeypatch.setattr(main, "AsyncClient", make_client, raising=False)
+    # These synthetic endpoints observe the request state produced by the middleware.
+    for name in ("dashboard_router", "operator_router", "ticket_sla_router"):
+        monkeypatch.setattr(main, name, APIRouter())
     monkeypatch.delenv("API_BASE_URL", raising=False)
     if configured:
         monkeypatch.setenv("SLA_API_BASE_URL", "http://main-api")
