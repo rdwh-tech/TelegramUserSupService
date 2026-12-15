@@ -19,8 +19,8 @@ from background_workers import running_sla_workers
 from broker import declare_analytics_topology, rabbitmq_connection
 from consumer_worker import running_event_consumer
 from database import analytics_transaction, create_db_engine
-from reconciliation_worker import running_reconciliation
 from log_format import JsonFormatter
+from reconciliation_worker import running_reconciliation
 from session_cache import SessionCache
 from session_middleware import SessionMiddleware
 
@@ -35,13 +35,24 @@ class Settings(BaseSettings):
     amqp_url: SecretStr | None = None
     background_enabled: bool = False
     events_prefetch: int = Field(default=10, ge=1, le=65535)
+    api_base_url: AnyHttpUrl | None = Field(
+        default=None, validation_alias=AliasChoices("SLA_API_BASE_URL", "API_BASE_URL"),
+    )
+    auth_cache_ttl: float = Field(
+        default=60, ge=0, le=60, validation_alias=AliasChoices("SLA_AUTH_CACHE_TTL", "AUTH_CACHE_TTL"),
+    )
+
+    @field_validator("auth_cache_ttl", mode="before")
+    @classmethod
+    def parse_auth_cache_ttl(cls, value: object) -> object:
+        return value.strip().removesuffix("s") if isinstance(value, str) else value
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(
         _app: FastAPI,
-    ) -> AsyncIterator[dict[str, AsyncEngine | AbstractRobustChannel | Task[None] | None]]:
+    ) -> AsyncIterator[dict[str, AsyncEngine | AbstractRobustChannel | SessionCache | Task[None] | None]]:
         config = settings if settings is not None else Settings()
         async with AsyncExitStack() as resources:
             engine = None
@@ -78,7 +89,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     running_event_consumer(engine, broker, prefetch_count=config.events_prefetch)
                 )
 
-            yield {"db_engine": engine, "broker_channel": broker_channel, "event_consumer": consumer}
+            yield {
+                "db_engine": engine,
+                "broker_channel": broker_channel,
+                "event_consumer": consumer,
+                "session_cache": session_cache,
+            }
 
     app = FastAPI(title="Support SLA", lifespan=lifespan)
     app.add_middleware(SessionMiddleware)

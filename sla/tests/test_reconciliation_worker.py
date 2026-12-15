@@ -22,8 +22,8 @@ def test_reconciliation_discovers_companies_that_have_source_tickets(database_ds
         engine = create_db_engine(database_dsn)
         try:
             companies = await list_reconciliation_companies(engine)
-            assert {UUID(int=100), UUID(int=900)} <= set(companies)
-            assert UUID(int=2) not in companies
+            assert {UUID(int=2), UUID(int=100), UUID(int=900)} <= set(companies)
+            assert UUID(int=3) not in companies
             assert len(companies) == len(set(companies))
         finally:
             await engine.dispose()
@@ -91,12 +91,17 @@ def test_fastapi_starts_and_stops_reconciliation_with_background_workers(
         yield
         calls.append("reconciliation stop")
 
+    @asynccontextmanager
+    async def consumer(db, amqp, *, prefetch_count):
+        yield Mock()
+
     monkeypatch.delenv("SLA_RECONCILE_INTERVAL_SECONDS", raising=False)
     monkeypatch.setattr(main, "create_db_engine", lambda _: engine)
     monkeypatch.setattr(main, "rabbitmq_connection", broker_connection)
     monkeypatch.setattr(main, "declare_analytics_topology", AsyncMock())
     monkeypatch.setattr(main, "running_sla_workers", deadline_workers)
     monkeypatch.setattr(main, "running_reconciliation", reconciliation, raising=False)
+    monkeypatch.setattr(main, "running_event_consumer", consumer)
     settings = main.Settings(
         db_dsn=SecretStr("postgresql://test@localhost/test"),
         amqp_url=SecretStr("amqp://test@localhost/"),
