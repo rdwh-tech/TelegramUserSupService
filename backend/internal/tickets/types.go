@@ -51,6 +51,7 @@ type Ticket struct {
 	UpdatedAt           time.Time
 	CurrentCycleNumber  int
 	SLAStatus           *string
+	RatingScore         *int16
 }
 
 type Operator struct {

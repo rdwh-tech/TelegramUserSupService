@@ -286,6 +286,7 @@ components:
         closedAt: { type: string, format: date-time, nullable: true }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        ratingScore: { type: integer, minimum: 1, maximum: 5, nullable: true }
         slaStatus: { type: string, enum: [ok, warning, breached, paused], nullable: true, description: Null until analytics calculates SLA. }
         sla: { $ref: '#/components/schemas/TicketSLA' }
     NullableTicket:

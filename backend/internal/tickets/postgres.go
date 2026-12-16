@@ -251,7 +251,34 @@ func (r *PostgresRepository) withClients(ctx context.Context, rows []models.Tick
 	if err := r.attachSLA(ctx, result); err != nil {
 		return nil, err
 	}
+	if err := r.attachRatings(ctx, result); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+func (r *PostgresRepository) attachRatings(ctx context.Context, tickets []Ticket) error {
+	var ids []uuid.UUID
+	for _, ticket := range tickets {
+		if ticket.Status == "closed" {
+			ids = append(ids, ticket.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var ratings []models.TicketRating
+	if err := r.db.WithContext(ctx).Select("ticket_id", "score").Where("ticket_id IN ?", ids).Find(&ratings).Error; err != nil {
+		return r.failure(ctx, "load ticket ratings", err)
+	}
+	scores := make(map[uuid.UUID]*int16, len(ratings))
+	for i := range ratings {
+		scores[ratings[i].TicketID] = &ratings[i].Score
+	}
+	for i := range tickets {
+		tickets[i].RatingScore = scores[tickets[i].ID]
+	}
+	return nil
 }
 
 func (r *PostgresRepository) attachSLA(ctx context.Context, tickets []Ticket) error {
