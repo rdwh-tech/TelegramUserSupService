@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 compose=(docker compose --env-file .env.example -p "stack-test-$$-$RANDOM")
 export PUBLIC_PORT=0
 export API_SERVICE_TOKEN="$(openssl rand -hex 32)"
-trap '"${compose[@]}" down -v --rmi local' EXIT
+trap '"${compose[@]}" --profile telegram down -v --rmi local' EXIT
 "${compose[@]}" up -d --build --wait proxy
 "${compose[@]}" build bot
 COMPANY_ID=$("${compose[@]}" exec -T sla python - <<'PY'
