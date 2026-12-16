@@ -20,7 +20,7 @@ interface OperatorStats {
   closed_tickets: number;
   avg_first_response_minutes: number | null;
   sla_compliance_percent: number | null;
-  csat: number | null;
+  csat: { average: number } | null;
 }
 
 function report<T>(path: string, filter: Partial<AnalyticsFilter> = {}, extra = {}) {
@@ -87,7 +87,7 @@ export const analyticsApi = {
         operatorId: item.operator_id, fullName: member.fullName, login: member.login,
         role: member.role, closedTicketsCount: item.closed_tickets,
         avgFrtSeconds: seconds(item.avg_first_response_minutes),
-        avgCsat: item.csat, slaCompliancePercentage: item.sla_compliance_percent,
+        avgCsat: item.csat?.average ?? null, slaCompliancePercentage: item.sla_compliance_percent,
       }];
     });
   },

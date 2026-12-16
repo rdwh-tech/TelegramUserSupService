@@ -1,3 +1,4 @@
+import { companyApi } from "./company";
 import { expect, it, vi } from "vitest";
 import { analyticsApi } from "./analytics";
 import { apiClient } from "./client";
@@ -19,6 +20,24 @@ it("maps SLA dashboard fields, units and period parameters", async () => {
     });
     expect(await analyticsApi.getCSATDistribution(filter)).toEqual([{ rating: 5, count: 1, percentage: 50 }]);
   } finally {
+    get.mockRestore();
+  }
+});
+
+it("extracts numeric operator averages and preserves missing ratings", async () => {
+  const members = ["rated", "unrated"].map(id => ({
+    id, fullName: id, login: id, role: "operator_l1" as const, createdAt: "2026-12-01",
+  }));
+  const staff = vi.spyOn(companyApi, "getStaff").mockResolvedValue(members);
+  const get = vi.spyOn(apiClient, "get").mockResolvedValue({ data: { items: [
+    { operator_id: "rated", csat: { average: 1, rated_count: 1, positive_percent: 0 } },
+    { operator_id: "unrated", csat: null },
+  ] } });
+  try {
+    const rows = await analyticsApi.getOperatorPerformance();
+    expect(rows.map(row => row.avgCsat)).toEqual([1, null]);
+  } finally {
+    staff.mockRestore();
     get.mockRestore();
   }
 });
