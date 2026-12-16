@@ -177,7 +177,7 @@ export const TicketVolumeChart: React.FC<TicketVolumeChartProps> = ({
                   }}
                 />
                 <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 500 }}>
-                  Закрыто
+                  Из них закрыто
                 </Typography>
               </Stack>
             </Stack>
