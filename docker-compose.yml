@@ -135,6 +135,42 @@ services:
       timeout: 3s
       retries: 20
 
+  bot-setup:
+    profiles: [telegram]
+    image: postgres:16.6-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      COMPANY_ID: ${COMPANY_ID:-}
+      API_SERVICE_TOKEN: ${API_SERVICE_TOKEN:-}
+    volumes:
+      - ./deploy/postgres/setup-bot.sql:/setup-bot.sql:ro
+    command: ["psql", "-X", "-w", "-f", "/setup-bot.sql"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  bot:
+    profiles: [telegram]
+    build: ./bot
+    restart: on-failure:5
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      COMPANY_ID: ${COMPANY_ID:-}
+      API_SERVICE_TOKEN: ${API_SERVICE_TOKEN:-}
+      API_MODE: http
+      API_BASE_URL: http://api:8080
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      MQ_ENABLED: "true"
+    depends_on:
+      bot-setup:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+
   sla-db-setup:
     image: postgres:16.6-alpine
     environment:
