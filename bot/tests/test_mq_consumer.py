@@ -85,7 +85,7 @@ def fake_aio_pika():
 
     fake = SimpleNamespace(
         Message=OutgoingMessage,
-        ExchangeType=SimpleNamespace(TOPIC="topic"),
+        ExchangeType=SimpleNamespace(TOPIC="topic", DIRECT="direct"),
         DeliveryMode=SimpleNamespace(PERSISTENT=2),
     )
     with patch.dict(sys.modules, {"aio_pika": fake}):
@@ -225,6 +225,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
         with fake_aio_pika():
             queue = await declare_topology(self.channel, self.company_id, self.queue_name)
         self.assertEqual(queue.name, self.queue_name)
+        self.assertIn(("support.dlx", "direct", True), self.channel.exchanges)
         self.assertEqual(queue.bindings, [("support.events", f"bot.{self.company_id}.#")])
         self.assertEqual(
             self.channel.queues[self.queue_name + ".retry"][0].arguments,
