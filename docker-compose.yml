@@ -106,6 +106,15 @@ services:
       start_period: 5s
     stop_grace_period: 15s
 
+  web:
+    build: ./frontend/tuss-web
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
   proxy:
     image: nginx:1.27.3-alpine
     restart: unless-stopped
@@ -117,6 +126,8 @@ services:
       api:
         condition: service_healthy
       sla:
+        condition: service_healthy
+      web:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null"]
