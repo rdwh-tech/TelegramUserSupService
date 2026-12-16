@@ -106,6 +106,13 @@ describe("TicketSidebar Component", () => {
     expect(screen.getByRole("button", { name: /Закрыть тикет/i })).toBeInTheDocument();
   });
 
+  it("allows waiting only for an active editable ticket", async () => {
+    const onWait = vi.fn();
+    renderWithProviders(<TicketSidebar ticket={mockActiveTicket} onWait={onWait} />);
+    await userEvent.click(screen.getByRole("button", { name: "Ожидать ответа клиента" }));
+    expect(onWait).toHaveBeenCalledOnce();
+  });
+
   it("renders completed banner when ticket is closed", () => {
     const closedTicket: Ticket = {
       ...mockActiveTicket,

@@ -109,6 +109,9 @@ export default function TicketDetailsRoute() {
     const incoming = service.on("chat.message_received", ({ payload }) => {
       if (payload.ticketId !== id) return;
       const message = payload.message;
+      if (message.senderType === "client") {
+        setTicket(prev => prev?.status === "waiting_client" ? { ...prev, status: "in_progress" } : prev);
+      }
       setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
     });
     const delivery = service.on("chat.delivery_updated", ({ payload }) => {
@@ -187,6 +190,20 @@ export default function TicketDetailsRoute() {
 
   const handleImageClick = (imageUrl: string, fileName?: string) => {
     setLightboxState({ open: true, url: imageUrl, fileName });
+  };
+
+  const handleWait = async () => {
+    if (!id || isActionLoading) return;
+    setIsActionLoading(true);
+    setErrorMessage(null);
+    try {
+      const updated = await ticketsApi.waitForClient(id);
+      setTicket(prev => prev?.id === updated.id ? updated : prev);
+    } catch {
+      setErrorMessage("Не удалось перевести обращение в ожидание ответа.");
+    } finally {
+      setIsActionLoading(false);
+    }
   };
 
   const handleConfirmEscalate = async (reason: string) => {
@@ -368,6 +385,8 @@ export default function TicketDetailsRoute() {
               ticket={ticket}
               userRole={user?.role}
               isReadOnly={isReadOnly}
+              onWait={handleWait}
+              busy={isActionLoading}
               onOpenEscalateModal={() => setIsEscalateModalOpen(true)}
               onOpenCloseModal={() => setIsCloseModalOpen(true)}
             />

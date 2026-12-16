@@ -22,6 +22,8 @@ export interface TicketSidebarProps {
   userRole?: string;
   isReadOnly?: boolean;
   onOpenEscalateModal?: () => void;
+  onWait?: () => void;
+  busy?: boolean;
   onOpenCloseModal?: () => void;
 }
 
@@ -40,6 +42,7 @@ export const TicketSidebar: React.FC<TicketSidebarProps> = ({
   userRole,
   isReadOnly = false,
   onOpenEscalateModal,
+  onWait, busy,
   onOpenCloseModal,
 }) => {
   const statusCfg = statusDisplayConfig[ticket.status] || statusDisplayConfig.new;
@@ -293,6 +296,11 @@ export const TicketSidebar: React.FC<TicketSidebarProps> = ({
           </Paper>
         ) : (
           <Stack spacing={1.5}>
+            {ticket.status === "in_progress" && onWait && (
+              <M3Button variant="outlined" disabled={busy} onClick={onWait}>
+                Ожидать ответа клиента
+              </M3Button>
+            )}
             {canEscalate && (
               <M3Button
                 variant="outlined"

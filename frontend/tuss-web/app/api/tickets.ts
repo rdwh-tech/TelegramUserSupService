@@ -44,6 +44,11 @@ export const ticketsApi = {
     return data;
   },
 
+  async waitForClient(ticketId: string): Promise<Ticket> {
+    const { data } = await apiClient.post<Ticket>(`/tickets/${ticketId}/wait-client`);
+    return data;
+  },
+
   // Эскалировать на L2
   async escalateTicket(ticketId: string, payload: EscalateTicketPayload): Promise<Ticket> {
     const { data } = await apiClient.post<Ticket>(`/tickets/${ticketId}/escalate`, payload);
