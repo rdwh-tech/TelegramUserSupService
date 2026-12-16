@@ -84,7 +84,7 @@ export default function TicketsArchiveRoute() {
 
     if (user.role === "operator_l1") {
       // L1 видит только свои закрытые тикеты
-      return allTickets.filter((t) => t.assignedOperatorId === user.id);
+      return allTickets.filter((t) => (t.lastOperatorId ?? t.assignedOperatorId) === user.id);
     }
 
     if (user.role === "operator_l2") {
@@ -100,7 +100,7 @@ export default function TicketsArchiveRoute() {
   const filteredTickets = useMemo(() => {
     return roleFilteredTickets.filter((ticket) => {
       // Фильтр по оператору (из аудита)
-      if (urlOperatorId && ticket.assignedOperatorId && ticket.assignedOperatorId !== urlOperatorId) {
+      if (urlOperatorId && (ticket.lastOperatorId ?? ticket.assignedOperatorId) !== urlOperatorId) {
         return false;
       }
 
