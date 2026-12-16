@@ -5,9 +5,8 @@ cd "$(dirname "$0")/../.."
 compose=(docker compose --env-file .env.example -p "stack-test-$$-$RANDOM")
 export PUBLIC_PORT=0
 export API_SERVICE_TOKEN="$(openssl rand -hex 32)"
-trap '"${compose[@]}" --profile telegram down -v --rmi local' EXIT
+trap '"${compose[@]}" --profile test down -v --rmi local' EXIT
 "${compose[@]}" up -d --build --wait proxy
-"${compose[@]}" build bot
 COMPANY_ID=$("${compose[@]}" exec -T sla python - <<'PY'
 import httpx
 with httpx.Client(base_url="http://proxy:8080") as client:
@@ -23,4 +22,4 @@ PY
 )
 export COMPANY_ID
 "${compose[@]}" run --rm --no-deps bot-setup
-"${compose[@]}" run --rm --no-deps -T bot python - < deploy/tests/stack_flow.py
+"${compose[@]}" run --rm --no-deps -T -e API_SERVICE_TOKEN -e COMPANY_ID -e BOT_TOKEN=stub bot python - < deploy/tests/stack_flow.py

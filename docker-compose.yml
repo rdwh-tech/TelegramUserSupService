@@ -86,10 +86,12 @@ services:
       OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-5}
       OUTBOX_RETRY_BASE: ${OUTBOX_RETRY_BASE:-1s}
       OUTBOX_RETRY_MAX: ${OUTBOX_RETRY_MAX:-30s}
+      BOT_RUNTIME_SOCKET: /run/tuss/bot.sock
       ATTACHMENT_STORAGE_PATH: /var/lib/support/attachments
     expose:
       - "8080"
     volumes:
+      - bot_runtime:/run/tuss
       - attachments_data:/var/lib/support/attachments
     depends_on:
       migrate:
@@ -129,6 +131,8 @@ services:
         condition: service_healthy
       web:
         condition: service_healthy
+      bot:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null"]
       interval: 3s
@@ -136,7 +140,7 @@ services:
       retries: 20
 
   bot-setup:
-    profiles: [telegram]
+    profiles: [test]
     image: postgres:16.6-alpine
     environment:
       PGHOST: postgres
@@ -153,21 +157,22 @@ services:
         condition: service_completed_successfully
 
   bot:
-    profiles: [telegram]
     build: ./bot
-    restart: on-failure:5
+    init: true
+    command: ["python", "-B", "-m", "bot.supervisor"]
+    restart: unless-stopped
+    stop_grace_period: 20s
+    group_add: ["20001"]
+    volumes:
+      - bot_runtime:/run/tuss:ro
     environment:
-      BOT_TOKEN: ${BOT_TOKEN:-}
-      COMPANY_ID: ${COMPANY_ID:-}
-      API_SERVICE_TOKEN: ${API_SERVICE_TOKEN:-}
+      BOT_RUNTIME_SOCKET: /run/tuss/bot.sock
       API_MODE: http
       API_BASE_URL: http://api:8080
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
       MQ_ENABLED: "true"
     depends_on:
-      bot-setup:
-        condition: service_completed_successfully
       api:
         condition: service_healthy
 
@@ -241,6 +246,7 @@ services:
     stop_grace_period: 30s
 
 volumes:
+  bot_runtime:
   postgres_data:
   rabbitmq_data:
   redis_data:
