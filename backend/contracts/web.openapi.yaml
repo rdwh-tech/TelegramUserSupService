@@ -133,7 +133,7 @@ paths:
   /tickets/archive:
     get:
       operationId: listArchivedTickets
-      description: Closed tickets of the administrator's company, newest first. Supports ticketId, clientId, operatorId, createdFrom, createdTo, limit and offset query parameters.
+      description: Closed tickets in the current company, newest first. Admin sees all, L1 only their own L1 closures, L2 only L2 closures. Supports ticketId, clientId, operatorId, createdFrom, createdTo, limit and offset query parameters.
       responses: { '200': { $ref: '#/components/responses/TicketList' }, default: { $ref: '#/components/responses/Error' } }
   /tickets/search:
     get:
@@ -272,6 +272,7 @@ components:
         clientId: { type: string, format: uuid }
         client: { $ref: '#/components/schemas/Client' }
         assignedOperatorId: { type: string, format: uuid, nullable: true }
+        lastOperatorId: { type: string, format: uuid, nullable: true }
         assignedOperatorName: { type: string, nullable: true }
         slaPolicyId: { type: string, format: uuid }
         status: { type: string, enum: [new, in_progress, waiting_client, closed] }

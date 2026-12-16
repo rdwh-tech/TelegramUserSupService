@@ -242,7 +242,7 @@ func (r *PostgresRepository) withClients(ctx context.Context, rows []models.Tick
 		result = append(result, Ticket{
 			ID: row.ID, TicketNumber: row.TicketNumber, CompanyID: row.CompanyID, ClientID: row.ClientID,
 			Client:             Client{ID: client.ID, CompanyID: client.CompanyID, TelegramUserID: client.TelegramUserID, TelegramChatID: client.TelegramChatID, Username: client.Username, FullName: client.FullName, CreatedAt: client.CreatedAt},
-			AssignedOperatorID: row.AssignedOperatorID, SLAPolicyID: row.SLAPolicyID,
+			AssignedOperatorID: row.AssignedOperatorID, LastOperatorID: row.LastOperatorID, SLAPolicyID: row.SLAPolicyID,
 			Status: string(row.Status), EscalationLevel: string(row.EscalationLevel), FirstMessagePreview: row.FirstMessagePreview,
 			EscalationReason: row.EscalationReason, EscalatedByUserID: row.EscalatedByUserID, EscalatedAt: row.EscalatedAt,
 			FirstResponseAt: row.FirstResponseAt, ClosedAt: row.ClosedAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, CurrentCycleNumber: row.CurrentCycleNumber,

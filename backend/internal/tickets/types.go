@@ -37,6 +37,7 @@ type Ticket struct {
 	ClientID            uuid.UUID
 	Client              Client
 	AssignedOperatorID  *uuid.UUID
+	LastOperatorID      *uuid.UUID
 	SLAPolicyID         uuid.UUID
 	Status              string
 	EscalationLevel     string
@@ -69,6 +70,8 @@ type StatusChange struct {
 }
 
 type SearchFilter struct {
+	archiveLine                    string
+	closedBy                       *uuid.UUID
 	TicketID, ClientID, OperatorID *uuid.UUID
 	Status                         string
 	CreatedFrom, CreatedTo         *time.Time

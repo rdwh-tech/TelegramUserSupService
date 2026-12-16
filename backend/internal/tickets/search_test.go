@@ -10,7 +10,7 @@ import (
 	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
 )
 
-func TestSearchAndArchiveRequireAdminAndValidateFilters(t *testing.T) {
+func TestSearchRequiresAdminAndValidatesFilters(t *testing.T) {
 	companyID, ticketID := uuid.New(), uuid.New()
 	repo := &fakeRepo{ticket: Ticket{ID: ticketID, CompanyID: companyID}}
 	service, _ := NewService(repo, nil)
@@ -51,3 +51,25 @@ func TestHistoryRespectsTicketLine(t *testing.T) {
 }
 
 func timePtr(value time.Time) *time.Time { return &value }
+
+func TestArchiveRestrictsOperatorsBeforePagination(t *testing.T) {
+	companyID, other := uuid.New(), uuid.New()
+	repo := &fakeRepo{}
+	service, _ := NewService(repo, nil)
+	p := auth.Principal{User: auth.User{ID: uuid.New(), CompanyID: &companyID, Role: auth.RoleOperatorL1}}
+	filter := SearchFilter{OperatorID: &other, Status: "new", Limit: 5}
+	if _, err := service.Archive(context.Background(), p, filter); err != nil ||
+		repo.filter.archiveLine != "l1" || repo.filter.closedBy == nil || *repo.filter.closedBy != p.User.ID ||
+		repo.filter.Status != "closed" || repo.company != companyID {
+		t.Fatalf("L1 scope=%+v error=%v", repo.filter, err)
+	}
+	p.User.Role = auth.RoleOperatorL2
+	if _, err := service.Archive(context.Background(), p, filter); err != nil ||
+		repo.filter.archiveLine != "l2" || repo.filter.closedBy != nil || repo.filter.Status != "closed" {
+		t.Fatalf("L2 scope=%+v error=%v", repo.filter, err)
+	}
+	p.User.IsBlocked = true
+	if _, err := service.Archive(context.Background(), p, filter); !errors.Is(err, ErrAccessDenied) {
+		t.Fatalf("blocked operator error=%v", err)
+	}
+}
