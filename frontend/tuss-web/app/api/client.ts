@@ -27,7 +27,7 @@ apiClient.interceptors.request.use(
 // Response Interceptor: Обработка 401 Unauthorized и сетевых ошибок
 apiClient.interceptors.response.use(
   (response) => response,
-  (error: AxiosError<{ message?: string; error?: string }>) => {
+  (error: AxiosError<{ message?: string; error?: string | { code: string; message: string } }>) => {
     if (error.response) {
       const status = error.response.status;
 
@@ -47,12 +47,11 @@ apiClient.interceptors.response.use(
       }
 
       // Возвращаем понятный текст ошибки от сервера, если есть
-      const serverMessage =
-        error.response.data?.message ||
-        error.response.data?.error ||
-        `Ошибка сервера (${status})`;
-
-      return Promise.reject(new Error(serverMessage));
+      const body = error.response.data;
+      const detail = body?.error;
+      const message = typeof detail === "string" ? detail : detail?.message;
+      error.message = body?.message || message || `Ошибка сервера (${status})`;
+      return Promise.reject(error);
     }
 
     if (error.request) {
