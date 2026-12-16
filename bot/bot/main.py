@@ -2,12 +2,15 @@
 
 import asyncio
 import logging
+import sys
+import json
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.redis import RedisStorage
+from aiogram.fsm.storage.base import DefaultKeyBuilder
 from aiogram.types import BotCommand
 
-from bot.config import get_settings
+from bot.config import Settings, get_settings
 from bot.handlers.commands import router as commands_router
 from bot.handlers.csat import router as csat_router
 from bot.handlers.dialog import router as dialog_router
@@ -22,7 +25,13 @@ from bot.texts import COMMANDS
 logger = logging.getLogger(__name__)
 
 async def main() -> None:
-    settings = get_settings()
+    managed = sys.argv[1:] == ["--managed"]
+    if managed:
+        binding = json.load(sys.stdin)
+        settings = Settings(BOT_TOKEN=binding["bot_token"], COMPANY_ID=binding["company_id"],
+                            API_SERVICE_TOKEN=binding["service_token"])
+    else:
+        settings = get_settings()
 
     logging.basicConfig(
         level=getattr(
@@ -34,7 +43,8 @@ async def main() -> None:
     )
 
     storage = RedisStorage.from_url(
-        settings.REDIS_URL.get_secret_value()
+        settings.REDIS_URL.get_secret_value(),
+        key_builder=DefaultKeyBuilder(prefix=f"fsm:{settings.COMPANY_ID}", with_bot_id=True) if managed else None,
     )
     dispatcher = Dispatcher(storage=storage)
     dispatcher.include_router(commands_router)
@@ -52,6 +62,11 @@ async def main() -> None:
         async with Bot(
             token=settings.BOT_TOKEN.get_secret_value()
         ) as bot:
+            if managed:
+                await api_client.get_config()
+                if (await bot.get_webhook_info()).url:
+                    logger.error("Polling disabled: Telegram webhook is active")
+                    return
             await bot.set_my_commands([
                 BotCommand(command=name, description=description)
                 for name, description in COMMANDS
@@ -73,3 +88,7 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         logger.info("Bot stopped")
+    except Exception as error:
+        # Telegram and validation exceptions can contain credentials.
+        logger.error("Bot stopped (%s)", type(error).__name__)
+        sys.exit(1)
