@@ -13,10 +13,15 @@ import (
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/requestctx"
 )
 
+type BotCredentials interface{ Lookup(string) uuid.UUID }
+
+func (s *Service) SetBotCredentials(credentials BotCredentials) { s.credentials = credentials }
+
 type Service struct {
-	repo Repository
-	log  *slog.Logger
-	now  func() time.Time
+	credentials BotCredentials
+	repo        Repository
+	log         *slog.Logger
+	now         func() time.Time
 }
 
 func NewService(repo Repository, log *slog.Logger) (*Service, error) {

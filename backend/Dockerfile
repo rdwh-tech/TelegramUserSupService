@@ -11,6 +11,11 @@ FROM alpine:3.22 AS runtime
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -S support \
     && adduser -S -G support -h /app support \
+    && addgroup -S -g 20001 workers \
+    && addgroup support workers \
+    && mkdir -p /run/tuss \
+    && chown support:workers /run/tuss \
+    && chmod 2750 /run/tuss \
     && mkdir -p /var/lib/support/attachments \
     && chown -R support:support /var/lib/support
 WORKDIR /app
