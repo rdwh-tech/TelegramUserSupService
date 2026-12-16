@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Run only against an isolated project with disposable volumes.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+compose=(docker compose --env-file .env.example -p "stack-test-$$-$RANDOM")
+export PUBLIC_PORT=0
+export API_SERVICE_TOKEN="$(openssl rand -hex 32)"
+trap '"${compose[@]}" down -v --rmi local' EXIT
+"${compose[@]}" up -d --build --wait proxy
+"${compose[@]}" build bot
+COMPANY_ID=$("${compose[@]}" exec -T sla python - <<'PY'
+import httpx
+with httpx.Client(base_url="http://proxy:8080") as client:
+    client.get("/login").raise_for_status()
+    assert client.get("/internal/bot/v1/config").status_code == 404
+    admin = client.post("/api/auth/register", json={
+        "login": "test-admin", "password": "test-password", "fullName": "Admin", "role": "admin"
+    }).raise_for_status().json()
+    company = client.post("/api/company", json={"name": "Test company"},
+                          headers={"Authorization": "Bearer " + admin["accessToken"]})
+    print(company.raise_for_status().json()["company"]["id"])
+PY
+)
+export COMPANY_ID
+"${compose[@]}" run --rm --no-deps bot-setup
+"${compose[@]}" run --rm --no-deps -T bot python - < deploy/tests/stack_flow.py
