@@ -43,7 +43,18 @@ async def flow():
         await invite(admin, agent, "operator_l1")
         await invite(admin, senior, "operator_l2")
         await bot.get_config()
-        await bot.get_faq()
+        for name in ("schedule", "sla"):
+            url = "company/" + name
+            config = (await admin.get(url)).raise_for_status().json()
+            if name == "sla":
+                config = {k: v for k, v in config.items() if k.startswith(("frtLimit", "ttrLimit")) and v is not None}
+            (await admin.put(url, json=config)).raise_for_status()
+        faq = (await admin.post("company/faqs", json={"question": "When?", "answer": "Today"})).raise_for_status().json()
+        url = "company/faqs/" + faq["id"]
+        (await admin.put(url, json={"answer": "Tomorrow"})).raise_for_status()
+        assert (await bot.get_faq(refresh=True))[0]["answer"] == "Tomorrow"
+        (await admin.delete(url)).raise_for_status()
+        assert not await bot.get_faq(refresh=True)
         await bot.register_client(12345, 12345, "client", "Test Client")
         async with session.ws_connect(
             "http://proxy:8080/ws", origin="http://proxy:8080",
@@ -69,8 +80,16 @@ async def flow():
         content, _, _ = await bot.download_attachment(f"/internal/bot/v1/attachments/{file['id']}/file")
         assert content == document
         await bot.report_delivery(reply["id"], True, telegram_message_id=2)
+        (await agent.post(path + "wait-client")).raise_for_status()
+        assert (await agent.get(path[:-1])).json()["status"] == "waiting_client"
+        await bot.send_message(tid, "text", "More details", telegram_message_id=3)
+        assert (await agent.get(path[:-1])).json()["status"] == "in_progress"
         (await agent.post(path + "close", json={})).raise_for_status()
         assert await bot.submit_rating(tid, 5)
+        assert (await agent.get(path + "messages")).raise_for_status().json()
+        assert (await agent.get("http://proxy:8080" + file["fileUrl"])).raise_for_status().content == document
+        assert (await senior.get(path + "messages")).status_code == 403
+        assert (await agent.post(path + "messages", json={"text": "closed"})).status_code in (403, 409)
         assert (await admin.get("tickets/archive")).raise_for_status().json()[0]["id"] == tid
         archived = (await agent.get("tickets/archive")).raise_for_status().json()
         assert archived[0]["id"] == tid and archived[0]["lastOperatorId"]
@@ -107,9 +126,31 @@ async def flow():
         assert (await senior.get("tickets/queue/l2")).raise_for_status().json()[0]["id"] == second
         (await senior.post(route + "assign")).raise_for_status()
         (await senior.post(route + "close", json={})).raise_for_status()
+        (await senior.get(route + "messages")).raise_for_status()
+        assert (await agent.get(route + "messages")).status_code == 403
         for client, expected in [(agent, {tid}), (senior, {second}), (admin, {tid, second})]:
             tickets = (await client.get("tickets/archive")).raise_for_status().json()
             assert {ticket["id"] for ticket in tickets} == expected
+        assert (await admin.get(f"tickets/{tid}")).json()["ratingScore"] == 5
+        async with httpx.AsyncClient(base_url=admin.base_url) as other:
+            account = await other.post("auth/register", json={
+                "login": "other-admin", "password": "test-password", "fullName": "Other", "role": "admin",
+            })
+            other.headers["Authorization"] = "Bearer " + account.raise_for_status().json()["accessToken"]
+            (await other.post("company", json={"name": "Other company"})).raise_for_status()
+            login = await other.post("auth/login", json={"login": "other-admin", "password": "test-password"})
+            other.headers["Authorization"] = "Bearer " + login.raise_for_status().json()["accessToken"]
+            assert (await other.get("tickets/archive")).raise_for_status().json() == []
+            assert (await other.get(f"tickets/{tid}")).status_code in (403, 404)
+        key = {"Idempotency-Key": "fba2c391-7487-4eeb-b00d-49cc23667492"}
+        body = {"messageText": "Test announcement"}
+        campaign = (await admin.post("broadcasts", headers=key, json=body)).raise_for_status().json()
+        cid = campaign["id"]
+        assert (await admin.post("broadcasts", headers=key, json=body)).json()["id"] == cid
+        recipients = await bot.get_broadcast_recipients(cid)
+        assert len(recipients["items"]) == campaign["totalRecipients"] == 2
+        await bot.report_broadcast_progress(cid, 1, 1, True)
+        assert (await admin.get("broadcasts/" + cid)).json()["status"] == "completed"
         await bot.aclose()
         print("Passed: onboarding, bot HTTP, Redis, WebSocket, dialog, RabbitMQ, SLA and analytics")
 
