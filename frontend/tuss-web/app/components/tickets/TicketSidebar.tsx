@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { getTicketSla } from "~/api/ticketSla";
 // app/components/tickets/TicketSidebar.tsx
 import React from "react";
 import {
@@ -42,6 +44,13 @@ export const TicketSidebar: React.FC<TicketSidebarProps> = ({
 }) => {
   const statusCfg = statusDisplayConfig[ticket.status] || statusDisplayConfig.new;
   const isClosed = ticket.status === "closed";
+  const { data: sla } = useQuery({
+    queryKey: ["ticket", ticket.id, "sla"],
+    queryFn: () => getTicketSla(ticket.id),
+    enabled: !ticket.sla,
+    initialData: ticket.sla,
+    refetchInterval: isClosed ? false : 60000,
+  });
   const canEscalate = !isReadOnly && !isClosed && userRole === "operator_l1";
   const canClose = !isReadOnly && !isClosed;
 
@@ -184,14 +193,14 @@ export const TicketSidebar: React.FC<TicketSidebarProps> = ({
             <Typography variant="body2" sx={{ fontWeight: 600, color: "text.secondary" }}>
               Первый ответ (FRT):
             </Typography>
-            <SLAIndicator sla={ticket.sla?.frt} label="FRT" />
+            <SLAIndicator sla={sla?.frt} label="FRT" />
           </Box>
 
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <Typography variant="body2" sx={{ fontWeight: 600, color: "text.secondary" }}>
               Решение (TTR):
             </Typography>
-            <SLAIndicator sla={ticket.sla?.ttr} label="TTR" />
+            <SLAIndicator sla={sla?.ttr} label="TTR" />
           </Box>
         </Stack>
       </Box>
