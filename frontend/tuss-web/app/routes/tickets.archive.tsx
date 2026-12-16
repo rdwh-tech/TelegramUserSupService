@@ -26,6 +26,8 @@ import { useAuth } from "~/context/AuthContext";
 import { ticketsApi } from "~/api/tickets";
 import { M3Icon } from "~/components/ui/M3Icon";
 import { M3Button } from "~/components/ui/M3Button";
+import { useQuery } from "@tanstack/react-query";
+import { companyApi } from "~/api/company";
 import type { Ticket } from "~/types/ticket";
 
 export function meta() {
@@ -78,23 +80,39 @@ export default function TicketsArchiveRoute() {
     loadArchiveData();
   }, []);
 
+  const { data: staff } = useQuery({
+    queryKey: ["company", "staff", user?.companyId],
+    queryFn: () => companyApi.getStaff(),
+    enabled: user?.role === "admin",
+  });
+
   // 1. Ролевая фильтрация (SRS Приложение В, Таблица В.1)
   const roleFilteredTickets = useMemo(() => {
     if (!user) return [];
 
+    const names = new Map(staff?.map(member => [member.id, member.fullName]));
+    names.set(user.id, user.fullName);
+    const tickets = allTickets.map(ticket => {
+      const operatorId = ticket.lastOperatorId ?? ticket.assignedOperatorId;
+      return operatorId ? {
+        ...ticket,
+        assignedOperatorName: names.get(operatorId) ?? ticket.assignedOperatorName,
+      } : ticket;
+    });
+
     if (user.role === "operator_l1") {
       // L1 видит только свои закрытые тикеты
-      return allTickets.filter((t) => (t.lastOperatorId ?? t.assignedOperatorId) === user.id);
+      return tickets.filter((t) => (t.lastOperatorId ?? t.assignedOperatorId) === user.id);
     }
 
     if (user.role === "operator_l2") {
       // L2 видит все закрытые эскалированные обращения
-      return allTickets.filter((t) => t.escalationLevel === "l2");
+      return tickets.filter((t) => t.escalationLevel === "l2");
     }
 
     // Администратор видит все закрытые обращения компании
-    return allTickets;
-  }, [allTickets, user]);
+    return tickets;
+  }, [allTickets, user, staff]);
 
   // 2. Поисковая фильтрация и фильтрация по периодам
   const filteredTickets = useMemo(() => {
