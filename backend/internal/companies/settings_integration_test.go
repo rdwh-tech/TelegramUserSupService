@@ -223,3 +223,29 @@ func TestCompanyScheduleAndSLAVersions(t *testing.T) {
 		t.Fatalf("active SLA=%+v error=%v", current, err)
 	}
 }
+
+func TestDefaultSchedulePersistsWeekends(t *testing.T) {
+	db := settingsTestDB(t)
+	companyID := uuid.New()
+	if err := db.Exec("INSERT INTO companies(id, name) VALUES (?, 'Schedule test')", companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo, err := NewPostgresRepository(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := repo.CreateSchedule(ctx, companyID, defaultSchedule("Europe/Moscow")); err != nil {
+		t.Fatal(err)
+	}
+	days, err := repo.Schedule(ctx, companyID)
+	if err != nil || len(days) != 7 {
+		t.Fatalf("schedule=%+v error=%v", days, err)
+	}
+	for _, day := range days {
+		working := day.DayOfWeek <= 5
+		if day.IsWorkingDay != working || (day.StartTime != nil) != working || (day.EndTime != nil) != working {
+			t.Errorf("unexpected working hours: %+v", day)
+		}
+	}
+}
