@@ -1,3 +1,4 @@
+import { useWebSocket } from "~/context/WebSocketContext";
 // app/routes/onboarding.invite-code.tsx
 import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router";
@@ -32,9 +33,8 @@ export default function OnboardingInviteCodeRoute() {
   const [copied, setCopied] = useState(false);
 
   // Состояние 6-значного кода и входящих приглашений
-  const [code, setCode] = useState<string>(
-    user?.id ? user.id.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase() : "KUQ3W1"
-  );
+  const { service } = useWebSocket();
+  const [code, setCode] = useState("");
   const [invitations, setInvitations] = useState<CompanyInvitation[]>([]);
   const [isLoadingInvitations, setIsLoadingInvitations] = useState(true);
   const [isAccepting, setIsAccepting] = useState<string | null>(null);
@@ -68,10 +68,12 @@ export default function OnboardingInviteCodeRoute() {
     };
 
     loadData();
+    const unsubscribe = service.on("operator.invited", loadData);
     return () => {
+      unsubscribe();
       isMounted = false;
     };
-  }, []);
+  }, [service]);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(code);
@@ -178,11 +180,11 @@ export default function OnboardingInviteCodeRoute() {
                 color: "primary.main",
               }}
             >
-              {code}
+              {code || (isLoadingInvitations ? "…" : "Код недоступен")}
             </Typography>
 
             <Tooltip title={copied ? "Скопировано!" : "Скопировать код"} open={copied || undefined}>
-              <IconButton onClick={handleCopy} color="primary" sx={{ p: 1 }}>
+              <IconButton disabled={!code} onClick={handleCopy} color="primary" sx={{ p: 1 }}>
                 <M3Icon name={copied ? "check" : "content_copy"} size={22} />
               </IconButton>
             </Tooltip>
@@ -192,7 +194,7 @@ export default function OnboardingInviteCodeRoute() {
             <M3Button
               variant="contained"
               startIcon={<M3Icon name={copied ? "check" : "content_copy"} size={18} />}
-              onClick={handleCopy}
+              disabled={!code} onClick={handleCopy}
             >
               {copied ? "Скопировано в буфер" : "Скопировать код"}
             </M3Button>

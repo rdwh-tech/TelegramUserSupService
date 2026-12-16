@@ -59,7 +59,7 @@ export default function AppLayout() {
       />
 
       {/* Баннер восстановления сетевого соединения (TUSS-FE-31) */}
-      <ReconnectionBanner />
+      {(user.companyId || user.role === "unassigned_operator") && <ReconnectionBanner />}
 
       {/* 2. Рабочее пространство (Sidebar + Main Area) */}
       <Box sx={{ display: "flex", flex: 1, position: "relative" }}>

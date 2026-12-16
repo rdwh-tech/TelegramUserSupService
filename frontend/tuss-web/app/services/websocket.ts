@@ -119,7 +119,13 @@ export class WebSocketService {
     this.clearReconnectTimer();
     this.reconnectAttempts = 0;
 
+    this.options.token = undefined;
+    this.options.companyId = undefined;
     if (this.socket) {
+      // A late close event must not reset a replacement connection.
+      this.socket.onclose = null;
+      this.socket.onopen = null;
+      this.socket.onmessage = null;
       try {
         this.socket.close(1000, "Normal closure");
       } catch {
