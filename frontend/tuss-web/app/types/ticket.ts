@@ -15,6 +15,7 @@ export interface TelegramClient {
 }
 
 export interface Ticket {
+  ratingScore?: number | null;
   id: string;
   ticketNumber: number;
   companyId: string;

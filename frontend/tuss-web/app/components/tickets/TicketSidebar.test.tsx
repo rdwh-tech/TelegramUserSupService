@@ -110,11 +110,13 @@ describe("TicketSidebar Component", () => {
     const closedTicket: Ticket = {
       ...mockActiveTicket,
       status: "closed",
+      ratingScore: 1,
       closedAt: "2026-02-10T12:00:00Z",
     };
 
     renderWithProviders(<TicketSidebar ticket={closedTicket} userRole="operator_l1" />);
 
+    expect(screen.getByText("Оценка клиента: 1 из 5")).toBeInTheDocument();
     expect(screen.getByText("Тикет завершен")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Закрыть тикет/i })).not.toBeInTheDocument();
   });

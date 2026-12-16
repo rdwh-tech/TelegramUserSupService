@@ -100,6 +100,12 @@ export const TicketSidebar: React.FC<TicketSidebarProps> = ({
         </Stack>
       </Box>
 
+      {isClosed && (
+        <Typography variant="body2">
+          Оценка клиента: {ticket.ratingScore == null ? "нет оценки" : `${ticket.ratingScore} из 5`}
+        </Typography>
+      )}
+
       <Divider />
 
       {/* 2. Карточка клиента в Telegram */}
