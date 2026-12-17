@@ -11,6 +11,7 @@ import mimetypes
 import uuid
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
+from email.message import Message
 from urllib.parse import quote, urlsplit
 
 from .. import texts
@@ -467,10 +468,10 @@ class HttpApiClient(ApiClient):
                             raise ApiError("operator file exceeds Telegram upload limit")
                         chunks.append(chunk)
                     content_type = response.headers.get("content-type", "application/octet-stream")
-                    disposition = response.headers.get("content-disposition", "")
-                    import re
-                    match = re.search(r'filename="?([^";]+)', disposition)
-                    filename = match.group(1).replace("\\", "/").split("/")[-1] if match else "attachment"
+                    # Go emits RFC 2231 filename* for non-ASCII attachment names.
+                    headers = Message()
+                    headers["Content-Disposition"] = response.headers.get("content-disposition", "")
+                    filename = (headers.get_filename() or "").replace("\\", "/").split("/")[-1]
                     return b"".join(chunks), filename, content_type
             except (self._httpx.TimeoutException, self._httpx.TransportError) as exc:
                 if attempt < 2:
