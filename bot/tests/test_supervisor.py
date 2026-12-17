@@ -66,9 +66,11 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         process = AsyncMock()
         process.returncode = 1
         process.communicate.side_effect = asyncio.CancelledError
-        with patch("asyncio.create_subprocess_exec", return_value=process) as spawn:
-            with self.assertRaises(asyncio.CancelledError):
-                await run_worker(binding)
+        with (
+            patch("asyncio.create_subprocess_exec", return_value=process) as spawn,
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await run_worker(binding)
         self.assertNotIn(binding.bot_token, str(spawn.call_args))
         self.assertNotIn(binding.service_token, str(spawn.call_args))
         self.assertIn(binding.bot_token.encode(), process.communicate.call_args.args[0])

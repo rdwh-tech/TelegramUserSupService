@@ -1,13 +1,13 @@
 """Точка входа Telegram-бота"""
 
 import asyncio
+import json
 import logging
 import sys
-import json
 
 from aiogram import Bot, Dispatcher
-from aiogram.fsm.storage.redis import RedisStorage
 from aiogram.fsm.storage.base import DefaultKeyBuilder
+from aiogram.fsm.storage.redis import RedisStorage
 from aiogram.types import BotCommand
 
 from bot.config import Settings, get_settings
@@ -83,12 +83,15 @@ async def main() -> None:
     finally:
         await api_client.aclose()
 
+
+def log_uncaught_error(error_type, _error, _traceback):
+    # Telegram and validation exceptions can contain credentials.
+    logger.error("Bot stopped (%s)", error_type.__name__)
+
+
 if __name__ == "__main__":
+    sys.excepthook = log_uncaught_error
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
         logger.info("Bot stopped")
-    except Exception as error:
-        # Telegram and validation exceptions can contain credentials.
-        logger.error("Bot stopped (%s)", type(error).__name__)
-        sys.exit(1)
