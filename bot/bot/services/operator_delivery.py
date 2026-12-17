@@ -101,7 +101,10 @@ async def deliver_operator_message(
                 raise ApiError("empty or invalid attachment download")
             if len(data) > 50 * 1024 * 1024:
                 raise ApiError("attachment exceeds Telegram upload limit")
-            name = file_name or attachment.get("file_name") or "attachment.bin"
+            fallback = attachment.get("file_name")
+            if not file_name and isinstance(fallback, str):
+                file_name = fallback.replace("\\", "/").split("/")[-1]
+            name = (file_name or "").replace("\r", "").replace("\n", "").strip() or "attachment.bin"
             files.append((attachment["file_type"], data, name))
     except ApiUnavailableError:
         raise

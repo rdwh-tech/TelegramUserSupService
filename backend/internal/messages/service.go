@@ -52,6 +52,12 @@ func canRead(p auth.Principal, ticket Ticket) bool {
 	if p.User.Role == auth.RoleAdmin {
 		return true
 	}
+	if ticket.Status == "closed" {
+		// Match the archive scope after closing clears the active assignment.
+		return (ticket.Level == "l1" && p.User.Role == auth.RoleOperatorL1 &&
+			ticket.LastOperatorID != nil && *ticket.LastOperatorID == p.User.ID) ||
+			(ticket.Level == "l2" && p.User.Role == auth.RoleOperatorL2)
+	}
 	return ticket.AssignedOperatorID != nil && *ticket.AssignedOperatorID == p.User.ID &&
 		string(p.User.Role) == "operator_"+ticket.Level
 }

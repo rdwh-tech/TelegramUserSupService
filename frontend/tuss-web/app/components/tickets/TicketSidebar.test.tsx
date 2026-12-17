@@ -106,15 +106,24 @@ describe("TicketSidebar Component", () => {
     expect(screen.getByRole("button", { name: /Закрыть тикет/i })).toBeInTheDocument();
   });
 
+  it("allows waiting only for an active editable ticket", async () => {
+    const onWait = vi.fn();
+    renderWithProviders(<TicketSidebar ticket={mockActiveTicket} onWait={onWait} />);
+    await userEvent.click(screen.getByRole("button", { name: "Ожидать ответа клиента" }));
+    expect(onWait).toHaveBeenCalledOnce();
+  });
+
   it("renders completed banner when ticket is closed", () => {
     const closedTicket: Ticket = {
       ...mockActiveTicket,
       status: "closed",
+      ratingScore: 1,
       closedAt: "2026-02-10T12:00:00Z",
     };
 
     renderWithProviders(<TicketSidebar ticket={closedTicket} userRole="operator_l1" />);
 
+    expect(screen.getByText("Оценка клиента: 1 из 5")).toBeInTheDocument();
     expect(screen.getByText("Тикет завершен")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Закрыть тикет/i })).not.toBeInTheDocument();
   });

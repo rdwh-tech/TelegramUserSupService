@@ -17,6 +17,10 @@ func (s *Service) Search(ctx context.Context, p auth.Principal, filter SearchFil
 	if p.User.Role != auth.RoleAdmin {
 		return nil, ErrAccessDenied
 	}
+	return s.searchCompany(ctx, companyID, filter)
+}
+
+func (s *Service) searchCompany(ctx context.Context, companyID uuid.UUID, filter SearchFilter) ([]Ticket, error) {
 	if filter.Limit == 0 {
 		filter.Limit = 100
 	}
@@ -30,7 +34,7 @@ func (s *Service) Search(ctx context.Context, p auth.Principal, filter SearchFil
 		return nil, ErrValidation
 	}
 	var result []Ticket
-	err = s.repo.WithinCompany(ctx, companyID, func(repo Repository) error {
+	err := s.repo.WithinCompany(ctx, companyID, func(repo Repository) error {
 		var e error
 		result, e = repo.Search(ctx, companyID, filter)
 		return e
@@ -43,7 +47,24 @@ func (s *Service) Search(ctx context.Context, p auth.Principal, filter SearchFil
 
 func (s *Service) Archive(ctx context.Context, p auth.Principal, filter SearchFilter) ([]Ticket, error) {
 	filter.Status = "closed"
-	return s.Search(ctx, p, filter)
+	companyID, err := company(p)
+	if err != nil {
+		return nil, err
+	}
+	switch p.User.Role {
+	case auth.RoleAdmin:
+	case auth.RoleOperatorL1:
+		if p.User.ID == uuid.Nil {
+			return nil, ErrAccessDenied
+		}
+		filter.archiveLine = "l1"
+		filter.closedBy = &p.User.ID
+	case auth.RoleOperatorL2:
+		filter.archiveLine = "l2"
+	default:
+		return nil, ErrAccessDenied
+	}
+	return s.searchCompany(ctx, companyID, filter)
 }
 
 func (s *Service) History(ctx context.Context, p auth.Principal, ticketID uuid.UUID) ([]StatusChange, error) {

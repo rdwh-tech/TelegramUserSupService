@@ -242,7 +242,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         <ThemeSwitcherMenu />
 
         {/* Индикатор сетевого соединения / WebSocket (FR-WEB-29, SRS 4.1.2, TUSS-FE-31) */}
-        <Tooltip title={getStatusTooltip()}>
+        {(user?.companyId || user?.role === "unassigned_operator") && <Tooltip title={getStatusTooltip()}>
           <Stack
             direction="row"
             spacing={0.8}
@@ -287,7 +287,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               {getStatusLabel()}
             </Typography>
           </Stack>
-        </Tooltip>
+        </Tooltip>}
 
         {/* Профиль сотрудника */}
         {user && (

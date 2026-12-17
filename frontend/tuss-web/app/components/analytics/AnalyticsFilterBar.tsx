@@ -193,9 +193,6 @@ export const AnalyticsFilterBar: React.FC<AnalyticsFilterBarProps> = ({
                   </Stack>
                 </MenuItem>
               ))}
-              <MenuItem value="empty" data-testid="operator-option-empty">
-                <em>Тест пустого периода (нет данных)</em>
-              </MenuItem>
             </Select>
           </FormControl>
         </Stack>

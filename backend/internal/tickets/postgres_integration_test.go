@@ -263,6 +263,10 @@ func TestPostgresRepositoryScopesQueueAndLoadsClient(t *testing.T) {
 	if _, err := service.Close(context.Background(), l2Principal, ticketID, nil); err != nil {
 		t.Fatal(err)
 	}
+	rated, err := service.Get(context.Background(), l2Principal, ticketID)
+	if err != nil || rated.RatingScore == nil || *rated.RatingScore != 5 {
+		t.Fatalf("expected closed ticket rating 5, got %v, err=%v", rated.RatingScore, err)
+	}
 	var closedAt *string
 	var closedBy *uuid.UUID
 	if err := db.Raw(`SELECT closed_at::text, closed_by_user_id FROM ticket_cycles WHERE ticket_id = ? AND cycle_number = 1`, ticketID).Row().Scan(&closedAt, &closedBy); err != nil {

@@ -127,8 +127,8 @@ func TestBaselineMigrationRerun(t *testing.T) {
 	if err := db.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'").Scan(&tableCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if tableCount != 26 {
-		t.Fatalf("got %d migrated tables, want 26", tableCount)
+	if tableCount != 27 {
+		t.Fatalf("got %d migrated tables, want 27", tableCount)
 	}
 	var markerCount int64
 	if err := db.Raw("SELECT count(*) FROM companies WHERE name = ?", marker).Scan(&markerCount).Error; err != nil {
@@ -250,7 +250,7 @@ func TestAPIOneSchemaUpgradesWithoutLosingData(t *testing.T) {
 	if err := db.Raw(`SELECT version FROM schema_migrations ORDER BY version`).Scan(&versions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(versions) != "[1 2 3 4 5 6 7 8]" {
+	if fmt.Sprint(versions) != "[1 2 3 4 5 6 7 8 9]" {
 		t.Fatalf("migration versions=%v", versions)
 	}
 	var authAttemptsTable bool

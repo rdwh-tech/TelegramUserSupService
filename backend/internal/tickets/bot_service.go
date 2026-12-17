@@ -17,6 +17,11 @@ func (s *Service) AuthenticateBot(ctx context.Context, token string) (uuid.UUID,
 	if len(token) < 32 || len(token) > 256 {
 		return uuid.Nil, ErrInvalidServiceToken
 	}
+	if s.credentials != nil {
+		if id := s.credentials.Lookup(token); id != uuid.Nil {
+			return id, nil
+		}
+	}
 	hash := sha256.Sum256([]byte(token))
 	auth, err := s.repo.BotAuth(ctx, hex.EncodeToString(hash[:]))
 	if err != nil {

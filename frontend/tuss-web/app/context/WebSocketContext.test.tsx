@@ -1,11 +1,16 @@
 import React from "react";
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WebSocketProvider, useWebSocket } from "./WebSocketContext";
 import { WebSocketService } from "~/services/websocket";
 import type { Ticket } from "~/types/ticket";
 import type { TicketMessage } from "~/types/message";
+
+vi.mock("~/context/AuthContext", () => ({
+  useAuth: () => ({ user: { id: "agent", companyId: "comp-1", role: "operator_l1" } }),
+}));
+vi.mock("~/api/authStorage", () => ({ authStorage: { getToken: () => "session-token" } }));
 
 const createMockTicket = (id: string, ticketNumber: number, fullName: string): Ticket => ({
   id,
@@ -102,6 +107,7 @@ describe("WebSocketContext & Real-Time Sync (TUSS-FE-30, TUSS-FE-31)", () => {
       defaultOptions: { queries: { retry: false } },
     });
     service = new WebSocketService();
+    vi.spyOn(service, "connect");
   });
 
   it("provides connected status and integrates with query cache", () => {
@@ -113,6 +119,7 @@ describe("WebSocketContext & Real-Time Sync (TUSS-FE-30, TUSS-FE-31)", () => {
       </QueryClientProvider>
     );
 
+    expect(service.connect).toHaveBeenCalledWith({ token: "session-token", companyId: "comp-1" });
     expect(screen.getByTestId("ws-status").textContent).toBe("connected");
     expect(screen.getByTestId("ws-connected").textContent).toBe("true");
   });

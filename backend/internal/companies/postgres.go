@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,11 +58,17 @@ func (r *PostgresRepository) AttachAdmin(ctx context.Context, userID, companyID 
 	return nil
 }
 func (r *PostgresRepository) CreateSchedule(ctx context.Context, companyID uuid.UUID, days []ScheduleDay) error {
-	rows := make([]models.CompanySchedule, 0, len(days))
-	for _, d := range days {
-		rows = append(rows, models.CompanySchedule{ID: uuid.New(), CompanyID: companyID, DayOfWeek: d.Day, IsWorkingDay: d.Working, StartTime: d.Start, EndTime: d.End, Timezone: d.Timezone})
+	if len(days) == 0 {
+		return nil
 	}
-	if err := r.db.WithContext(ctx).Create(&rows).Error; err != nil {
+	values := make([]string, len(days))
+	args := make([]any, 0, len(days)*7)
+	for i, d := range days {
+		values[i] = "(?, ?, ?, ?, ?, ?, ?)"
+		args = append(args, uuid.New(), companyID, d.Day, d.Working, d.Start, d.End, d.Timezone)
+	}
+	query := `INSERT INTO company_schedules (id, company_id, day_of_week, is_working_day, start_time, end_time, timezone) VALUES ` + strings.Join(values, ",")
+	if err := r.db.WithContext(ctx).Exec(query, args...).Error; err != nil {
 		return r.fail(ctx, "create schedule", err)
 	}
 	return nil

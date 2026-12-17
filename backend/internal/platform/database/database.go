@@ -79,6 +79,7 @@ var baselineTables = []string{
 	"ticket_ratings",
 	"ticket_sla_metrics",
 	"broadcast_campaigns",
+	"broadcast_recipients",
 	"audit_logs",
 	"company_schedule_versions",
 	"ticket_cycles",

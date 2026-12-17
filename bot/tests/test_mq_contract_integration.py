@@ -315,7 +315,15 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.bot.send_message.assert_not_awaited()
 
     async def test_real_http_attachment_client_through_mq_handler(self):
-        """Real HTTP client -> MQ handler -> Telegram mock -> HTTP delivery report."""
+        await self.check_http_filename('attachment; filename="instruction.pdf"', "instruction.pdf")
+
+    async def test_unicode_word_filename_through_mq_handler(self):
+        await self.check_http_filename(
+            "attachment; filename*=utf-8''%D0%9E%D1%82%D1%87%D1%91%D1%82%20%E2%84%967.docx",
+            "Отчёт №7.docx",
+        )
+
+    async def check_http_filename(self, disposition, expected_name):
         requests = []
 
         def respond(request):
@@ -324,7 +332,7 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(
                     200, content=b"%PDF-1.7 data",
                     headers={
-                        "Content-Disposition": 'attachment; filename="instruction.pdf"',
+                        "Content-Disposition": disposition,
                         "Content-Type": "application/pdf",
                     },
                 )
@@ -355,7 +363,7 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests[0].method, "GET")
         self.assertEqual(requests[1].method, "POST")
         self.assertEqual(requests[0].headers["authorization"], "Bearer test-service-token")
-        self.assertEqual(self.bot.send_document.await_args.args[1].filename, "instruction.pdf")
+        self.assertEqual(self.bot.send_document.await_args.args[1].filename, expected_name)
         self.assertEqual(json.loads(requests[1].content), {
             "delivered": True,
             "telegram_message_id": 102,

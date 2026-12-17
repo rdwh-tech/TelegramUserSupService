@@ -1,3 +1,4 @@
+import { queryClient } from "./queryClient";
 // app/api/authStorage.ts
 import type { User } from "~/types/user";
 
@@ -33,6 +34,7 @@ export const authStorage = {
 
   clearAuth(): void {
     if (typeof window === "undefined") return;
+    queryClient.clear();
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
   },

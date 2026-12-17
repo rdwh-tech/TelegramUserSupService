@@ -22,6 +22,7 @@ export default [
     // Панель администратора
     route("admin/analytics", "routes/admin.analytics.tsx"),
     route("admin/staff", "routes/admin.staff.tsx"),
+    route("admin/broadcasts", "routes/admin.broadcasts.tsx"),
     route("admin/settings", "routes/admin.settings.tsx"),
 
     // Онбординг (без бокового меню)

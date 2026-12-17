@@ -2,6 +2,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import InitVar, dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from types import MappingProxyType
+from typing import Any
 from zoneinfo import ZoneInfo
 
 
@@ -24,6 +25,17 @@ class WorkingSchedule:
 
         object.__setattr__(self, "zone", ZoneInfo(timezone))
         object.__setattr__(self, "shifts", MappingProxyType(dict(self.shifts)))
+
+
+def schedule_from_snapshot(snapshot: Mapping[str, Any]) -> WorkingSchedule:
+    return WorkingSchedule(
+        timezone=snapshot["timezone"],
+        shifts={
+            day["day_of_week"]: (time.fromisoformat(day["start_time"]), time.fromisoformat(day["end_time"]))
+            for day in snapshot["days"]
+            if day["is_working_day"]
+        },
+    )
 
 
 def _as_utc(instant: datetime) -> datetime:

@@ -75,7 +75,7 @@ async def declare_topology(channel: object, company_id: str, queue_name: str) ->
         EXCHANGE_NAME, aio_pika.ExchangeType.TOPIC, durable=True
     )
     dead_exchange = await channel.declare_exchange(
-        DEAD_LETTER_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True
+        DEAD_LETTER_EXCHANGE, aio_pika.ExchangeType.DIRECT, durable=True
     )
     main_queue = await channel.declare_queue(
         queue_name,

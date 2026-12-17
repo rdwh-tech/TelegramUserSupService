@@ -169,11 +169,11 @@ func ticketDTO(t tickets.Ticket) map[string]any {
 		"id": t.ID, "ticketNumber": t.TicketNumber, "companyId": t.CompanyID, "clientId": t.ClientID,
 		"client": map[string]any{"id": t.Client.ID, "companyId": t.Client.CompanyID, "telegramUserId": t.Client.TelegramUserID,
 			"telegramChatId": t.Client.TelegramChatID, "username": t.Client.Username, "fullName": fullName, "createdAt": t.Client.CreatedAt},
-		"assignedOperatorId": t.AssignedOperatorID, "slaPolicyId": t.SLAPolicyID, "status": t.Status,
+		"assignedOperatorId": t.AssignedOperatorID, "lastOperatorId": t.LastOperatorID, "slaPolicyId": t.SLAPolicyID, "status": t.Status,
 		"escalationLevel": t.EscalationLevel, "firstMessagePreview": t.FirstMessagePreview,
 		"escalationReason": t.EscalationReason, "escalatedByUserId": t.EscalatedByUserID,
 		"escalatedAt": t.EscalatedAt, "firstResponseAt": t.FirstResponseAt, "closedAt": t.ClosedAt,
 		"createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt,
-		"slaStatus": t.SLAStatus,
+		"slaStatus": t.SLAStatus, "ratingScore": t.RatingScore,
 	}
 }

@@ -45,6 +45,7 @@ type Handler struct {
 	companies  CompanyService
 	staff      StaffService
 	management StaffManagementService
+	broadcasts BroadcastService
 	tickets    TicketService
 	messages   MessageService
 	settings   SettingsService
@@ -70,7 +71,8 @@ func NewHandlerWithManagement(a AuthService, c CompanyService, s StaffService, t
 	return &Handler{auth: a, companies: c, staff: s, tickets: t, settings: settings, management: management, logger: logger.With("layer", "handler", "component", "auth")}
 }
 
-func (h *Handler) SetMessageService(service MessageService) { h.messages = service }
+func (h *Handler) SetMessageService(service MessageService)     { h.messages = service }
+func (h *Handler) SetBroadcastService(service BroadcastService) { h.broadcasts = service }
 
 type userResponse struct {
 	ID          uuid.UUID  `json:"id"`
@@ -114,6 +116,9 @@ func (h *Handler) Routes(r chi.Router) {
 		}
 		if h.messages != nil {
 			h.messageRoutes(p)
+		}
+		if h.broadcasts != nil {
+			h.broadcastRoutes(p)
 		}
 		if h.settings != nil {
 			h.settingsRoutes(p)

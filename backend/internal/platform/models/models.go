@@ -363,6 +363,7 @@ type BroadcastCampaign struct {
 	ID              uuid.UUID       `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
 	CompanyID       uuid.UUID       `gorm:"type:uuid;not null;index"`
 	CreatedByUserID uuid.UUID       `gorm:"type:uuid;not null;index"`
+	RequestKey      *uuid.UUID      `gorm:"type:uuid"`
 	MessageText     string          `gorm:"type:text;not null"`
 	Status          BroadcastStatus `gorm:"type:broadcast_status;not null"`
 	TotalRecipients *int

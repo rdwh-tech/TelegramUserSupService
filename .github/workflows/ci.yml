@@ -238,3 +238,15 @@ jobs:
             docker logs "$container_id"
             exit 1
           fi
+
+      - name: Check SLA database login provisioning
+        working-directory: .
+        run: bash deploy/tests/test-sla-login.sh
+
+      - name: Check SLA startup in Docker Compose
+        working-directory: .
+        run: bash deploy/tests/test-sla-compose.sh
+
+      - name: Check SLA ticket flow through Docker Compose
+        working-directory: .
+        run: bash deploy/tests/test-sla-compose-e2e.sh

@@ -300,3 +300,28 @@ func TestClientMediaAndDuplicateSkipDownload(t *testing.T) {
 		t.Fatalf("bad size: %v", err)
 	}
 }
+
+func TestClosedTicketReadScope(t *testing.T) {
+	id, other := uuid.New(), uuid.New()
+	p := auth.Principal{User: auth.User{ID: id, Role: auth.RoleOperatorL1}}
+	ticket := Ticket{Status: "closed", Level: "l1", LastOperatorID: &id}
+	if !canRead(p, ticket) {
+		t.Fatal("operator cannot read own archive")
+	}
+	ticket.LastOperatorID = &other
+	if canRead(p, ticket) {
+		t.Fatal("L1 operator can read another operator's archive")
+	}
+	p.User.Role = auth.RoleOperatorL2
+	if canRead(p, ticket) {
+		t.Fatal("L2 operator can read L1 archive")
+	}
+	ticket.Level = "l2"
+	if !canRead(p, ticket) {
+		t.Fatal("L2 archive unavailable")
+	}
+	ticket.Status = "in_progress"
+	if canRead(p, ticket) {
+		t.Fatal("unassigned active conversation exposed")
+	}
+}

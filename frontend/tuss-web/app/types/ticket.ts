@@ -15,12 +15,14 @@ export interface TelegramClient {
 }
 
 export interface Ticket {
+  ratingScore?: number | null;
   id: string;
   ticketNumber: number;
   companyId: string;
   clientId: string;
   client: TelegramClient;
   assignedOperatorId: string | null;
+  lastOperatorId?: string | null;
   assignedOperatorName?: string | null;
   slaPolicyId: string;
   status: TicketStatus;

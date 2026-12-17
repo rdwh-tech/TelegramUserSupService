@@ -264,7 +264,7 @@ func (s *SettingsService) encrypt(token string) ([]byte, error) {
 	return aead.Seal(nonce, nonce, []byte(token), nil), nil
 }
 
-// BotToken is used only by the internal Telegram file downloader. The plaintext
+// BotToken is used by the internal Telegram file downloader. The plaintext
 // must never be logged or included in an error returned to an HTTP client.
 func (s *SettingsService) BotToken(ctx context.Context, companyID uuid.UUID) (string, error) {
 	var ciphertext []byte
@@ -282,6 +282,10 @@ func (s *SettingsService) BotToken(ctx context.Context, companyID uuid.UUID) (st
 	if err != nil {
 		return "", err
 	}
+	return s.decrypt(ciphertext)
+}
+
+func (s *SettingsService) decrypt(ciphertext []byte) (string, error) {
 	block, err := aes.NewCipher(s.key[:])
 	if err != nil {
 		return "", err

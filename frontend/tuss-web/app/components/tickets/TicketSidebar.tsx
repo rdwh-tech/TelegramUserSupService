@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { getTicketSla } from "~/api/ticketSla";
 // app/components/tickets/TicketSidebar.tsx
 import React from "react";
 import {
@@ -20,6 +22,8 @@ export interface TicketSidebarProps {
   userRole?: string;
   isReadOnly?: boolean;
   onOpenEscalateModal?: () => void;
+  onWait?: () => void;
+  busy?: boolean;
   onOpenCloseModal?: () => void;
 }
 
@@ -38,10 +42,18 @@ export const TicketSidebar: React.FC<TicketSidebarProps> = ({
   userRole,
   isReadOnly = false,
   onOpenEscalateModal,
+  onWait, busy,
   onOpenCloseModal,
 }) => {
   const statusCfg = statusDisplayConfig[ticket.status] || statusDisplayConfig.new;
   const isClosed = ticket.status === "closed";
+  const { data: sla } = useQuery({
+    queryKey: ["ticket", ticket.id, "sla"],
+    queryFn: () => getTicketSla(ticket.id),
+    enabled: !ticket.sla,
+    initialData: ticket.sla,
+    refetchInterval: isClosed ? false : 60000,
+  });
   const canEscalate = !isReadOnly && !isClosed && userRole === "operator_l1";
   const canClose = !isReadOnly && !isClosed;
 
@@ -90,6 +102,12 @@ export const TicketSidebar: React.FC<TicketSidebarProps> = ({
           />
         </Stack>
       </Box>
+
+      {isClosed && (
+        <Typography variant="body2">
+          Оценка клиента: {ticket.ratingScore == null ? "нет оценки" : `${ticket.ratingScore} из 5`}
+        </Typography>
+      )}
 
       <Divider />
 
@@ -184,14 +202,14 @@ export const TicketSidebar: React.FC<TicketSidebarProps> = ({
             <Typography variant="body2" sx={{ fontWeight: 600, color: "text.secondary" }}>
               Первый ответ (FRT):
             </Typography>
-            <SLAIndicator sla={ticket.sla?.frt} label="FRT" />
+            <SLAIndicator sla={sla?.frt} label="FRT" />
           </Box>
 
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <Typography variant="body2" sx={{ fontWeight: 600, color: "text.secondary" }}>
               Решение (TTR):
             </Typography>
-            <SLAIndicator sla={ticket.sla?.ttr} label="TTR" />
+            <SLAIndicator sla={sla?.ttr} label="TTR" />
           </Box>
         </Stack>
       </Box>
@@ -278,6 +296,11 @@ export const TicketSidebar: React.FC<TicketSidebarProps> = ({
           </Paper>
         ) : (
           <Stack spacing={1.5}>
+            {ticket.status === "in_progress" && onWait && (
+              <M3Button variant="outlined" disabled={busy} onClick={onWait}>
+                Ожидать ответа клиента
+              </M3Button>
+            )}
             {canEscalate && (
               <M3Button
                 variant="outlined"
