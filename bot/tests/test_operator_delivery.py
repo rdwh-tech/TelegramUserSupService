@@ -89,6 +89,15 @@ class OperatorDeliveryTests(unittest.IsolatedAsyncioTestCase):
             self.message_id, True, telegram_message_id=101
         )
 
+    async def test_document_uses_event_name_when_download_has_no_filename(self):
+        self.api.download_attachment.return_value = (b"data", "", "application/octet-stream")
+        self.payload["attachments"] = [{
+            "file_type": "document", "download_path": f"/internal/bot/v1/attachments/{uuid4()}/file",
+            "file_name": "folder/Отчёт.docx",
+        }]
+        await self.deliver()
+        self.assertEqual(self.bot.send_document.await_args.args[1].filename, "Отчёт.docx")
+
     async def test_document_uses_download_path_and_caption(self):
         path = f"/internal/bot/v1/attachments/{uuid4()}/file"
         self.payload["attachments"] = [
