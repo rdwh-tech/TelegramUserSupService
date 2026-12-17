@@ -1,3 +1,4 @@
+import { authStorage } from "~/api/authStorage";
 // app/context/WebSocketContext.tsx
 import React, {
   createContext,
@@ -80,20 +81,14 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
 
   // 2. Подключение при авторизации сотрудника
   useEffect(() => {
-    if (user?.companyId) {
-      service.connect({
-        companyId: String(user.companyId),
-      });
+    const token = authStorage.getToken();
+    if (token && user && (user.companyId || user.role === "unassigned_operator")) {
+      service.connect({ token, companyId: user.companyId ?? undefined });
     } else {
-      // Для непривязанного или неавторизованного пользователя
-      service.connect();
+      service.disconnect();
     }
-
-    return () => {
-      // При размонтировании провайдера закрываем соединение
-      // service.disconnect();
-    };
-  }, [service, user?.companyId]);
+    return () => service.disconnect();
+  }, [service, user?.id, user?.role, user?.companyId]);
 
   // 3. Подписка на шину событий реального времени (TUSS-FE-30)
   useEffect(() => {
@@ -166,6 +161,12 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
       queryClient.invalidateQueries({ queryKey: ["ticket", ticketId] });
     });
 
+    const updateSla = ({ payload }: { payload: { ticketId: string } }) => {
+      queryClient.invalidateQueries({ queryKey: ["ticket", payload.ticketId, "sla"] });
+    };
+    const unsubMetrics = service.on("sla.metrics_updated", updateSla);
+    const unsubBreach = service.on("sla.breached", updateSla);
+
     // 3.5. Обновления штата сотрудников
     const unsubStaff = service.on("operator.invited", () => {
       queryClient.invalidateQueries({ queryKey: ["staff"] });
@@ -176,6 +177,8 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
       unsubAssigned();
       unsubStatusChanged();
       unsubMessage();
+      unsubMetrics();
+      unsubBreach();
       unsubStaff();
     };
   }, [service, queryClient]);

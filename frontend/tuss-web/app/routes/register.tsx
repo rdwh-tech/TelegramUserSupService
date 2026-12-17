@@ -71,8 +71,8 @@ export default function RegisterRoute() {
 
     if (!form.password) {
       errors.password = "Введите пароль";
-    } else if (form.password.length < 6) {
-      errors.password = "Пароль должен содержать не менее 6 символов";
+    } else if (Array.from(form.password).length < 8 || Array.from(form.password).length > 128) {
+      errors.password = "Пароль должен содержать от 8 до 128 символов";
     }
 
     if (!form.confirmPassword) {
@@ -107,7 +107,7 @@ export default function RegisterRoute() {
         navigate("/onboarding/invite-code");
       }
     } catch (err: any) {
-      const serverCode = err?.response?.data?.code || "";
+      const serverCode = err?.response?.data?.error?.code || err?.response?.data?.code || "";
       const msg = err?.response?.data?.message || err.message || "";
       if (
         serverCode === "LOGIN_ALREADY_EXISTS" ||

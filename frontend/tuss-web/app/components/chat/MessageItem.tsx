@@ -1,3 +1,4 @@
+import { Attachment } from "./Attachment";
 // app/components/chat/MessageItem.tsx
 import React from "react";
 import {
@@ -131,11 +132,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         {message.attachments && message.attachments.length > 0 && (
           <Stack spacing={1} sx={{ mb: message.text ? 1.5 : 0 }}>
             {message.attachments.map((att) => {
-              const isPhoto = att.fileType === "photo";
-              return isPhoto ? (
+              return <Attachment key={att.id} file={att}>
+                {(url, download) => att.fileType === "photo" ? (
                 <Box
-                  key={att.id}
-                  onClick={() => onImageClick?.(att.fileUrl, att.fileName)}
+                  onClick={() => onImageClick?.(url, att.fileName)}
                   sx={{
                     borderRadius: 1.5,
                     overflow: "hidden",
@@ -148,16 +148,16 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   }}
                 >
                   <img
-                    src={att.fileUrl}
+                    src={url}
                     alt={att.fileName}
                     style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                   />
                 </Box>
               ) : (
                 <Box
-                  key={att.id}
                   component="a"
-                  href={att.fileUrl}
+                  href={url}
+                  onClick={download ? (event) => { event.preventDefault(); download(); } : undefined}
                   target="_blank"
                   rel="noreferrer"
                   sx={{
@@ -204,7 +204,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   </Box>
                   <M3Icon name="download" size={18} />
                 </Box>
-              );
+                )}
+              </Attachment>;
             })}
           </Stack>
         )}

@@ -19,6 +19,7 @@ type Config struct {
 	Outbox                OutboxConfig
 	Server                HttpServerConfig
 	AttachmentStoragePath string
+	BotSocket             string
 }
 
 type DbConfig struct {
@@ -239,6 +240,7 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("AUTH_JWT_AUDIENCE is required")
 	}
 	cfg := Config{
+		BotSocket:             value("BOT_RUNTIME_SOCKET", ""),
 		AttachmentStoragePath: value("ATTACHMENT_STORAGE_PATH", "./data/attachments"),
 		Db: DbConfig{
 			Dsn:             dsn,

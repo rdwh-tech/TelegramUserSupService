@@ -9,6 +9,8 @@ import * as AuthContextModule from "~/context/AuthContext";
 import { ticketsApi } from "~/api/tickets";
 import type { Ticket } from "~/types/ticket";
 
+vi.mock("~/api/authStorage", () => ({ authStorage: { getToken: () => "session-token" } }));
+
 describe("E2E Real-Time & Resilience Suite (TUSS-FE-30..34, SRS 6.1..6.18)", () => {
   beforeEach(() => {
     vi.clearAllMocks();

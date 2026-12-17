@@ -125,6 +125,14 @@ export const ticketsHandlers = [
     return HttpResponse.json(escalatedTicket);
   }),
 
+  http.post("*/api/tickets/:id/wait-client", ({ params }) => {
+    if (currentActiveTicket?.id !== params.id || currentActiveTicket?.status !== "in_progress") {
+      return HttpResponse.json({ message: "Тикет не в работе" }, { status: 409 });
+    }
+    currentActiveTicket = { ...currentActiveTicket, status: "waiting_client" };
+    return HttpResponse.json(currentActiveTicket);
+  }),
+
   // Закрытие тикета (FR-WEB-12)
   http.post("*/api/tickets/:id/close", async ({ params }) => {
     await delay(350);

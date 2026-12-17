@@ -150,3 +150,16 @@ func (r *PostgresRepository) AuditSettings(ctx context.Context, companyID, userI
 	}
 	return nil
 }
+
+// ConnectedBots is used only by the local worker supervisor, before a tenant is selected.
+func (r *PostgresRepository) ConnectedBots(ctx context.Context) ([]BotSettings, error) {
+	var rows []BotSettings
+	err := r.db.WithContext(ctx).Raw(`SELECT b.company_id, b.bot_token_ciphertext AS token_ciphertext
+ FROM bot_configs b JOIN companies c ON c.id=b.company_id
+ WHERE c.is_active AND b.is_connected AND b.bot_token_ciphertext IS NOT NULL
+ ORDER BY b.created_at, b.id`).Scan(&rows).Error
+	if err != nil {
+		return nil, r.fail(ctx, "list connected bots", err)
+	}
+	return rows, nil
+}

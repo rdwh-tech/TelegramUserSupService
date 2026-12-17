@@ -1,3 +1,4 @@
+import { useWebSocket } from "~/context/WebSocketContext";
 // app/routes/tickets.$id.tsx
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router";
@@ -103,6 +104,31 @@ export default function TicketDetailsRoute() {
     };
   }, [id]);
 
+  const { service } = useWebSocket();
+  useEffect(() => {
+    const incoming = service.on("chat.message_received", ({ payload }) => {
+      if (payload.ticketId !== id) return;
+      const message = payload.message;
+      if (message.senderType === "client") {
+        setTicket(prev => prev?.status === "waiting_client" ? { ...prev, status: "in_progress" } : prev);
+      }
+      setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
+    });
+    const delivery = service.on("chat.delivery_updated", ({ payload }) => {
+      if (payload.ticketId !== id) return;
+      setMessages(prev => prev.map(m => m.id !== payload.messageId ? m : {
+        ...m, deliveryStatus: payload.deliveryStatus, isDelivered: payload.deliveryStatus === "delivered",
+      }));
+    });
+    return () => { incoming(); delivery(); };
+  }, [service, id]);
+
+  function confirmMessage(temporaryId: string, saved: TicketMessage) {
+    setMessages(prev => prev.some(m => m.id === saved.id)
+      ? prev.filter(m => m.id !== temporaryId)
+      : prev.map(m => m.id === temporaryId ? saved : m));
+  }
+
   const handleSendMessage = async (text: string, files: File[]) => {
     if (!id) return;
     setIsSending(true);
@@ -128,11 +154,7 @@ export default function TicketDetailsRoute() {
         attachments: files.length > 0 ? files : undefined,
       });
 
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === tempId ? { ...savedMessage, deliveryStatus: "delivered" } : m
-        )
-      );
+      confirmMessage(tempId, savedMessage);
     } catch (err: any) {
       console.error("Ошибка при отправке сообщения в Telegram:", err);
       setMessages((prev) =>
@@ -158,11 +180,7 @@ export default function TicketDetailsRoute() {
         ticketId: id,
         text: targetMsg.text,
       });
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === failedMessageId ? { ...saved, deliveryStatus: "delivered" } : m
-        )
-      );
+      confirmMessage(failedMessageId, saved);
     } catch (err) {
       setMessages((prev) =>
         prev.map((m) => (m.id === failedMessageId ? { ...m, deliveryStatus: "failed" } : m))
@@ -172,6 +190,20 @@ export default function TicketDetailsRoute() {
 
   const handleImageClick = (imageUrl: string, fileName?: string) => {
     setLightboxState({ open: true, url: imageUrl, fileName });
+  };
+
+  const handleWait = async () => {
+    if (!id || isActionLoading) return;
+    setIsActionLoading(true);
+    setErrorMessage(null);
+    try {
+      const updated = await ticketsApi.waitForClient(id);
+      setTicket(prev => prev?.id === updated.id ? updated : prev);
+    } catch {
+      setErrorMessage("Не удалось перевести обращение в ожидание ответа.");
+    } finally {
+      setIsActionLoading(false);
+    }
   };
 
   const handleConfirmEscalate = async (reason: string) => {
@@ -353,6 +385,8 @@ export default function TicketDetailsRoute() {
               ticket={ticket}
               userRole={user?.role}
               isReadOnly={isReadOnly}
+              onWait={handleWait}
+              busy={isActionLoading}
               onOpenEscalateModal={() => setIsEscalateModalOpen(true)}
               onOpenCloseModal={() => setIsCloseModalOpen(true)}
             />

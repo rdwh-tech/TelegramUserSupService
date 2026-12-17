@@ -57,6 +57,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({ isOpen }) => {
           main: [
             { to: "/admin/analytics", label: "Аналитика и SLA", icon: "analytics" },
             { to: "/admin/staff", label: "Сотрудники", icon: "group" },
+            { to: "/admin/broadcasts", label: "Рассылки", icon: "campaign" },
             { to: "/admin/settings", label: "Настройки компании", icon: "settings" },
           ],
           audit: [

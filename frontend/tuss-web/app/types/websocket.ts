@@ -56,6 +56,11 @@ export type WebSocketEvent =
   | TicketAssignedEvent
   | TicketStatusChangedEvent
   | ChatMessageReceivedEvent
+  | { type: "chat.delivery_updated"; payload: {
+      ticketId: string; messageId: string; deliveryStatus: "delivered" | "failed";
+    } }
+  | { type: "sla.metrics_updated"; payload: { ticketId: string } }
+  | { type: "sla.breached"; payload: { ticketId: string } }
   | StaffUpdatedEvent;
 
 export type WebSocketEventType = WebSocketEvent["type"];

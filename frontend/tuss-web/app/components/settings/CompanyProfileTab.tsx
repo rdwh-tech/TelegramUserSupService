@@ -104,6 +104,9 @@ export const CompanyProfileTab: React.FC<CompanyProfileTabProps> = ({ onSuccessT
         <Typography variant="body2" color="text.secondary">
           Отображаемое наименование компании и общая информация для сотрудников и клиентов
         </Typography>
+        <Typography variant="body2" sx={{ mt: 1, overflowWrap: "anywhere" }}>
+          ID компании для Telegram <code>{company?.id}</code>
+        </Typography>
       </Box>
 
       {error && (

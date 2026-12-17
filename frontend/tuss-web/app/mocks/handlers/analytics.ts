@@ -1,75 +1,43 @@
-// app/mocks/handlers/analytics.ts
-import { http, HttpResponse, delay } from "msw";
+import { http, HttpResponse } from "msw";
 import {
-  mockAnalyticsSummary,
+  mockAnalyticsSummary as summary,
   mockCSATDistribution,
   mockTicketVolume,
   mockOperatorPerformance,
 } from "../data";
 
+const minutes = (seconds: number | null) => seconds === null ? null : seconds / 60;
+
 export const analyticsHandlers = [
-  // Сводка метрик компании (FR-WEB-16, TUSS-FE-20)
-  http.get("*/api/analytics/summary", async ({ request }) => {
-    await delay(150);
-    const url = new URL(request.url);
-    const operatorId = url.searchParams.get("operatorId");
-
-    if (operatorId === "empty") {
-      return HttpResponse.json({
-        activeTicketsCount: 0,
-        closedTicketsCount: 0,
-        avgFrtSeconds: null,
-        avgTtrSeconds: null,
-        slaBreachesCount: 0,
-        slaCompliancePercentage: null,
-        avgCsatRating: null,
-      });
-    }
-
-    if (operatorId === "u-l1-001") {
-      return HttpResponse.json({
-        ...mockAnalyticsSummary,
-        activeTicketsCount: 3,
-        closedTicketsCount: 68,
-        avgFrtSeconds: 210,
-        avgTtrSeconds: 2400,
-        avgCsatRating: 4.9,
-        slaCompliancePercentage: 98.5,
-      });
-    }
-
-    return HttpResponse.json(mockAnalyticsSummary);
+  http.get("*/analytics/v1/overview", () => HttpResponse.json({
+    metrics: {
+      active_tickets: summary.activeTicketsCount,
+      closed_tickets: summary.closedTicketsCount,
+      avg_first_response_minutes: minutes(summary.avgFrtSeconds),
+      avg_resolution_minutes: minutes(summary.avgTtrSeconds),
+      sla_violations_count: summary.slaBreachesCount,
+      sla_compliance_percent: summary.slaCompliancePercentage,
+      csat: { average: summary.avgCsatRating },
+    },
+  })),
+  http.get("*/analytics/v1/csat", () => HttpResponse.json({
+    distribution: mockCSATDistribution.map(item => ({
+      score: item.rating, count: item.count, share: item.percentage / 100,
+    })),
+  })),
+  http.get("*/analytics/v1/timeseries", ({ request }) => {
+    const closed = new URL(request.url).searchParams.get("status") === "closed";
+    return HttpResponse.json({
+      points: mockTicketVolume.map(point => ({
+        bucket_start: point.timestamp, count: closed ? point.closedCount : point.createdCount,
+      })),
+    });
   }),
-
-  // Распределение оценок CSAT (FR-WEB-18, TUSS-FE-21)
-  http.get("*/api/analytics/csat", async ({ request }) => {
-    await delay(100);
-    const url = new URL(request.url);
-    const operatorId = url.searchParams.get("operatorId");
-
-    if (operatorId === "empty") {
-      return HttpResponse.json([]);
-    }
-
-    return HttpResponse.json(mockCSATDistribution);
-  }),
-
-  // Динамика нагрузки по дням (FR-WEB-18, TUSS-FE-21)
-  http.get("*/api/analytics/volume", async ({ request }) => {
-    await delay(100);
-    const url = new URL(request.url);
-    const operatorId = url.searchParams.get("operatorId");
-
-    if (operatorId === "empty") {
-      return HttpResponse.json([]);
-    }
-
-    return HttpResponse.json(mockTicketVolume);
-  }),
-
-  // Продуктивность операторов (FR-WEB-19, TUSS-FE-22)
-  http.get("*/api/analytics/operators", async () => {
-    await delay(150);
-    return HttpResponse.json(mockOperatorPerformance);
-  }),
+  http.get("*/analytics/v1/operators/stats", () => HttpResponse.json({
+    items: mockOperatorPerformance.map(item => ({
+      operator_id: item.operatorId, closed_tickets: item.closedTicketsCount,
+      avg_first_response_minutes: minutes(item.avgFrtSeconds),
+      sla_compliance_percent: item.slaCompliancePercentage, csat: item.avgCsat,
+    })),
+  })),
 ];

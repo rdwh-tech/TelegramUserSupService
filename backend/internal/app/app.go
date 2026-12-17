@@ -143,6 +143,15 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		if initErr != nil {
 			return errors.New("initialize company settings service")
 		}
+		if cfg.BotSocket != "" {
+			runtime := companies.NewBotRuntime(companyRepo, settingsService)
+			ticketService.SetBotCredentials(runtime)
+			stop, err := startBotSocket(cfg.BotSocket, bottransport.PrivateHandler(runtime), logger)
+			if err != nil {
+				return err
+			}
+			defer stop()
+		}
 		fileSource, initErr := messages.NewTelegramFileSource(settingsService, &http.Client{Timeout: 15 * time.Second}, "https://api.telegram.org")
 		if initErr != nil {
 			return errors.New("initialize Telegram file source")

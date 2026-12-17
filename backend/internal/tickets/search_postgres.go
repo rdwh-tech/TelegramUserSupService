@@ -9,6 +9,12 @@ import (
 
 func (r *PostgresRepository) Search(ctx context.Context, companyID uuid.UUID, filter SearchFilter) ([]Ticket, error) {
 	query := r.db.WithContext(ctx).Where("company_id = ?", companyID)
+	if filter.archiveLine != "" {
+		query = query.Where("escalation_level = ?", filter.archiveLine)
+	}
+	if filter.closedBy != nil {
+		query = query.Where("closed_by_user_id = ?", *filter.closedBy)
+	}
 	if filter.TicketID != nil {
 		query = query.Where("id = ?", *filter.TicketID)
 	}

@@ -67,8 +67,8 @@ export default function AdminAnalyticsRoute() {
       result.startDate = start.toISOString();
       result.endDate = now.toISOString();
     } else if (filters.period === "custom") {
-      if (filters.startDate) result.startDate = new Date(filters.startDate).toISOString();
-      if (filters.endDate) result.endDate = new Date(filters.endDate).toISOString();
+      if (filters.startDate) result.startDate = new Date(filters.startDate + "T00:00:00").toISOString();
+      if (filters.endDate) result.endDate = new Date(filters.endDate + "T23:59:59.999").toISOString();
     }
 
     return result;
@@ -78,9 +78,10 @@ export default function AdminAnalyticsRoute() {
   const {
     data: operators = [],
     isLoading: isLoadingOperators,
+    isError: isErrorOperators, refetch: refetchOperators,
   } = useQuery({
-    queryKey: ["analytics", "operators"],
-    queryFn: () => analyticsApi.getOperatorPerformance(),
+    queryKey: ["analytics", "operators", queryFilter.startDate, queryFilter.endDate],
+    queryFn: () => analyticsApi.getOperatorPerformance(queryFilter),
   });
 
   // Запрос ключевых KPI метрик
@@ -116,11 +117,12 @@ export default function AdminAnalyticsRoute() {
     queryFn: () => analyticsApi.getCSATDistribution(queryFilter),
   });
 
-  const isAnyError = isErrorSummary || isErrorVolume || isErrorCsat;
+  const isAnyError = isErrorOperators || isErrorSummary || isErrorVolume || isErrorCsat;
   const isAnyLoading = isLoadingSummary || isLoadingVolume || isLoadingCsat;
 
   const handleRefreshAll = () => {
     refetchSummary();
+    refetchOperators();
     refetchVolume();
     refetchCsat();
   };
@@ -128,7 +130,6 @@ export default function AdminAnalyticsRoute() {
   // Фильтрация отображаемых операторов при выборе конкретного сотрудника
   const displayedOperators = useMemo(() => {
     if (filters.operatorId === "all") return operators;
-    if (filters.operatorId === "empty") return [];
     return operators.filter((o) => o.operatorId === filters.operatorId);
   }, [operators, filters.operatorId]);
 
