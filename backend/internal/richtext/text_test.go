@@ -47,3 +47,46 @@ func TestRender(t *testing.T) {
 		}
 	}
 }
+
+func TestEditableRoundTripAndUTF16Boundaries(t *testing.T) {
+	source := "👋 **А😊**\r\n*Б*"
+	d, err := Parse(source, "md1", 20)
+	if err != nil || d.Text != "👋 А😊\nБ" || len(d.Entities) != 2 ||
+		d.Entities[0] != (Entity{Type: "bold", Offset: 3, Length: 3}) ||
+		d.Entities[1] != (Entity{Type: "italic", Offset: 7, Length: 1}) {
+		t.Fatal(d, err)
+	}
+	if src, format := Editable(d.Text, d.Source); src != "👋 **А😊**\n*Б*" || format != "md1" {
+		t.Fatal(src, format)
+	}
+	plain, err := Parse("**{{unknown}}**", "plain", 20)
+	if err != nil || string(plain.JSON()) != "[]" {
+		t.Fatal(plain, err)
+	}
+	if src, format := Editable(plain.Text, plain.Source); src != "**{{unknown}}**" || format != "plain" {
+		t.Fatal(src, format)
+	}
+}
+
+func TestExpansionLimitsAndEscapedMarkers(t *testing.T) {
+	for _, n := range []int{3999, 4000} {
+		src, missing, err := Render(strings.Repeat("😊", n-len("{{first_name}}"))+"{{first_name}}", "abcdefghijklmno", "", 0)
+		if n == 3999 {
+			if err != nil || len(missing) != 0 || !strings.HasSuffix(src, "abcdefghijklmno") {
+				t.Fatal(err)
+			}
+		} else {
+			var problem *Problem
+			if !errors.As(err, &problem) || problem.Error() != "TEXT_TOO_LONG" || problem.Limit != 4000 || problem.Actual != 4001 {
+				t.Fatal(err)
+			}
+		}
+	}
+	src, missing, err := Render(`\{{first_name}} {{first_name}} {{first_name}}`, "", "", 1)
+	if err != nil || len(missing) != 1 || missing[0] != "first_name" {
+		t.Fatal(src, missing, err)
+	}
+	if _, err = Parse(src, "md1", 4000); err == nil || err.Error() != "UNRESOLVED_VARIABLE" {
+		t.Fatal(err)
+	}
+}

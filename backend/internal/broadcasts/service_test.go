@@ -2,6 +2,7 @@ package broadcasts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -181,5 +182,43 @@ func TestProgressRejectsEarlyFinishAndOverflow(t *testing.T) {
 	}
 	if repo.saves != 0 {
 		t.Fatal("invalid progress was persisted")
+	}
+}
+
+func TestMarkdownCampaignSnapshotAndReplay(t *testing.T) {
+	repo := &repositoryStub{campaigns: make(map[uuid.UUID]Campaign)}
+	service, err := NewService(repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, key, ctx := admin(uuid.New()), uuid.New(), context.Background()
+	for _, invalid := range []string{"{{first_name}}", "[link](javascript:x)"} {
+		if _, _, err := service.Create(ctx, p, key, invalid, "md1"); err == nil || len(repo.events) != 0 || len(repo.campaigns) != 0 {
+			t.Fatal(invalid, err)
+		}
+	}
+	const src = "👋 **Привет**"
+	first, created, err := service.Create(ctx, p, key, src, "md1")
+	if err != nil || !created || len(repo.events) != 1 {
+		t.Fatal(first, err)
+	}
+	var event struct {
+		Text     string          `json:"message_text"`
+		Entities json.RawMessage `json:"entities"`
+	}
+	if err = json.Unmarshal(repo.events[0].Payload, &event); err != nil || event.Text != "👋 Привет" || string(event.Entities) != string(first.Entities) || string(first.Entities) != `[{"type":"bold","offset":3,"length":6}]` {
+		t.Fatal(event, err)
+	}
+	replay, created, err := service.Create(ctx, p, key, src, "md1")
+	if err != nil || created || replay.ID != first.ID {
+		t.Fatal(replay, err)
+	}
+	for _, change := range []struct{ text, format string }{{event.Text, "plain"}, {"👋 *Привет*", "md1"}} {
+		if _, _, err := service.Create(ctx, p, key, change.text, change.format); !errors.Is(err, ErrConflict) {
+			t.Fatal(change, err)
+		}
+	}
+	if len(repo.events) != 1 {
+		t.Fatalf("published %d events", len(repo.events))
 	}
 }

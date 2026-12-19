@@ -20,10 +20,11 @@ import (
 )
 
 type webMessageStub struct {
-	files []messages.Upload
-	text  *string
-	items []messages.Message
-	err   error
+	files  []messages.Upload
+	format string
+	text   *string
+	items  []messages.Message
+	err    error
 }
 
 func (s *webMessageStub) List(context.Context, auth.Principal, uuid.UUID) ([]messages.Message, error) {
@@ -33,7 +34,8 @@ func (s *webMessageStub) SendOperator(_ context.Context, _ auth.Principal, id uu
 	s.text = text
 	return messages.Message{ID: uuid.New(), TicketID: id, SenderType: "operator", Content: text, DeliveryStatus: "pending", CreatedAt: time.Now()}, s.err
 }
-func (s *webMessageStub) SendOperatorWithFiles(ctx context.Context, p auth.Principal, id uuid.UUID, text *string, files []messages.Upload, _ string) (messages.Message, error) {
+func (s *webMessageStub) SendOperatorWithFiles(ctx context.Context, p auth.Principal, id uuid.UUID, text *string, files []messages.Upload, format string) (messages.Message, error) {
+	s.format = format
 	s.files = files
 	return s.SendOperator(ctx, p, id, text)
 }
@@ -55,9 +57,24 @@ func TestWebMessageRoutesMapHistoryAndMultipartUpload(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isDelivered":true`) {
 		t.Fatalf("history: %d %s", response.Code, response.Body.String())
 	}
+	for _, tc := range []struct{ body, format string }{
+		{`{"text":"**hello**"}`, ""}, {`{"text":"**hello**","format":"md1"}`, "md1"},
+	} {
+		request = httptest.NewRequest(http.MethodPost, "/api/tickets/"+ticketID.String()+"/messages", strings.NewReader(tc.body))
+		request.Header.Set("Content-Type", "application/json")
+		response = httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusCreated || service.format != tc.format || service.text == nil || *service.text != "**hello**" {
+			t.Fatal(tc, response.Code, service.format)
+		}
+	}
+	service.format = ""
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	if err := form.WriteField("text", "caption"); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.WriteField("format", "md1"); err != nil {
 		t.Fatal(err)
 	}
 	file, err := form.CreateFormFile("files", "report.pdf")
@@ -74,7 +91,7 @@ func TestWebMessageRoutesMapHistoryAndMultipartUpload(t *testing.T) {
 	request.Header.Set("Content-Type", form.FormDataContentType())
 	response = httptest.NewRecorder()
 	router.ServeHTTP(response, request)
-	if response.Code != http.StatusCreated || len(service.files) != 1 || service.files[0].FileName != "report.pdf" || service.text == nil || *service.text != "caption" {
+	if response.Code != http.StatusCreated || service.format != "md1" || len(service.files) != 1 || service.files[0].FileName != "report.pdf" || service.text == nil || *service.text != "caption" {
 		t.Fatalf("upload: %d %+v %s", response.Code, service.files, response.Body.String())
 	}
 }
