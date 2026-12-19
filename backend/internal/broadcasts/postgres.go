@@ -2,6 +2,7 @@ package broadcasts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -49,11 +50,11 @@ func (r *PostgresRepository) failure(ctx context.Context, action string, err err
 
 func (r *PostgresRepository) Create(ctx context.Context, campaign Campaign) (bool, error) {
 	result := r.db.WithContext(ctx).Exec(`INSERT INTO broadcast_campaigns
-		(id, company_id, created_by_user_id, request_key, message_text, status,
+		(id, company_id, created_by_user_id, request_key, message_text,entities,markdown_source,status,
 		 total_recipients, sent_count, failed_count, started_at, created_at)
-		VALUES (?, ?, ?, ?, ?, 'in_progress', 0, 0, 0, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?::jsonb,?, 'in_progress', 0, 0, 0, ?, ?)
 		ON CONFLICT DO NOTHING`, campaign.ID, campaign.CompanyID, campaign.CreatedByUserID,
-		campaign.RequestKey, campaign.MessageText, campaign.StartedAt, campaign.CreatedAt)
+		campaign.RequestKey, campaign.MessageText, string(campaign.Entities), campaign.Source, campaign.StartedAt, campaign.CreatedAt)
 	if result.Error != nil {
 		return false, r.failure(ctx, "create campaign", result.Error)
 	}
@@ -90,7 +91,7 @@ func (r *PostgresRepository) Campaign(ctx context.Context, companyID, campaignID
 
 func mapCampaign(row models.BroadcastCampaign) Campaign {
 	campaign := Campaign{ID: row.ID, CompanyID: row.CompanyID, CreatedByUserID: row.CreatedByUserID,
-		MessageText: row.MessageText, Status: string(row.Status), CreatedAt: row.CreatedAt, CompletedAt: row.CompletedAt}
+		MessageText: row.MessageText, Source: row.MarkdownSource, Entities: json.RawMessage(row.Entities), Status: string(row.Status), CreatedAt: row.CreatedAt, CompletedAt: row.CompletedAt}
 	if row.RequestKey != nil {
 		campaign.RequestKey = *row.RequestKey
 	}

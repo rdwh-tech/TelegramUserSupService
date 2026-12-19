@@ -102,19 +102,19 @@ func TestCreateBroadcastIsIdempotentAndAdminOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	principal := admin(companyID)
-	campaign, created, err := service.Create(context.Background(), principal, key, " Hello clients ")
+	campaign, created, err := service.Create(context.Background(), principal, key, " Hello clients ", "plain")
 	if err != nil || !created || campaign.TotalRecipients != 2 || campaign.MessageText != "Hello clients" || len(repo.events) != 1 {
 		t.Fatalf("created campaign: %+v created=%v events=%d err=%v", campaign, created, len(repo.events), err)
 	}
-	replayed, created, err := service.Create(context.Background(), principal, key, "Hello clients")
+	replayed, created, err := service.Create(context.Background(), principal, key, "Hello clients", "plain")
 	if err != nil || created || replayed.ID != campaign.ID || len(repo.events) != 1 {
 		t.Fatalf("replayed campaign: %+v created=%v events=%d err=%v", replayed, created, len(repo.events), err)
 	}
-	if _, _, err = service.Create(context.Background(), principal, key, "Different"); !errors.Is(err, ErrConflict) {
+	if _, _, err = service.Create(context.Background(), principal, key, "Different", "plain"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("reused key: %v", err)
 	}
 	principal.User.Role = auth.RoleOperatorL1
-	if _, _, err = service.Create(context.Background(), principal, uuid.New(), "Hello"); !errors.Is(err, ErrForbidden) {
+	if _, _, err = service.Create(context.Background(), principal, uuid.New(), "Hello", "plain"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("operator started campaign: %v", err)
 	}
 }

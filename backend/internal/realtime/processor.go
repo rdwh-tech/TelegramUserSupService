@@ -240,6 +240,6 @@ func messageDTO(m Message) map[string]any {
 			"fileType": a.FileType, "fileUrl": "/api/attachments/" + a.ID.String() + "/file", "fileName": a.FileName, "fileSizeBytes": a.FileSizeBytes})
 	}
 	return map[string]any{"id": m.ID, "ticketId": m.TicketID, "senderType": m.SenderType,
-		"senderUserId": m.SenderUserID, "text": text, "attachments": attachments,
+		"senderUserId": m.SenderUserID, "text": text, "entities": m.Entities, "attachments": attachments,
 		"isDelivered": m.DeliveryStatus == "delivered", "createdAt": m.CreatedAt}
 }

@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -30,6 +31,8 @@ type Client struct {
 }
 
 type Message struct {
+	Entities json.RawMessage
+
 	ID, TicketID   uuid.UUID
 	SenderType     string
 	SenderUserID   *uuid.UUID

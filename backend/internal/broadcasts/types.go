@@ -2,6 +2,7 @@ package broadcasts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -16,6 +17,9 @@ var (
 )
 
 type Campaign struct {
+	Entities json.RawMessage
+	Source   *string
+
 	ID, CompanyID, CreatedByUserID, RequestKey uuid.UUID
 	MessageText                                string
 	Status                                     string

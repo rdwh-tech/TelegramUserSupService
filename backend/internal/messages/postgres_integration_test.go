@@ -83,15 +83,15 @@ func TestPostgresMessageHistoryIsTenantScoped(t *testing.T) {
 	}
 	service.SetFileStore(fileStore)
 	p := auth.Principal{User: auth.User{ID: operatorID, CompanyID: &companyID, Role: auth.RoleOperatorL1}}
-	text := "Operator answer"
-	operatorMessage, err := service.SendOperator(context.Background(), p, ticketID, &text)
+	text := "👋 **Operator answer**"
+	operatorMessage, err := service.SendOperatorWithFiles(context.Background(), p, ticketID, &text, nil, "md1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = service.Delivery(context.Background(), companyID, operatorMessage.ID, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	fileMessage, err := service.SendOperatorWithFiles(context.Background(), p, ticketID, nil, []Upload{{FileName: "report.pdf", Data: []byte("%PDF-1.7\nbody")}})
+	fileMessage, err := service.SendOperatorWithFiles(context.Background(), p, ticketID, nil, []Upload{{FileName: "report.pdf", Data: []byte("%PDF-1.7\nbody")}}, "plain")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestPostgresMessageHistoryIsTenantScoped(t *testing.T) {
 		t.Fatalf("client message: %+v %v", result, err)
 	}
 	items, err := service.List(context.Background(), p, ticketID)
-	if err != nil || len(items) != 3 || items[0].ID != operatorMessage.ID || items[1].ID != fileMessage.ID || items[2].ID != result.MessageID || len(items[1].Attachments) != 1 || items[0].DeliveryStatus != "delivered" {
+	if err != nil || len(items) != 3 || items[0].ID != operatorMessage.ID || len(items[0].Entities) < 3 || *items[0].Content != "👋 Operator answer" || items[1].ID != fileMessage.ID || items[2].ID != result.MessageID || len(items[1].Attachments) != 1 || items[0].DeliveryStatus != "delivered" {
 		t.Fatalf("history: %+v %v", items, err)
 	}
 	if err = db.Exec(`UPDATE tickets SET status = 'closed', assigned_operator_id = NULL, last_operator_id = ? WHERE id = ?`, operatorID, ticketID).Error; err != nil {

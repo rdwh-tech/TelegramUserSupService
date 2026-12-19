@@ -26,7 +26,7 @@ type broadcastStub struct {
 	err      error
 }
 
-func (s *broadcastStub) Create(_ context.Context, _ auth.Principal, key uuid.UUID, message string) (broadcasts.Campaign, bool, error) {
+func (s *broadcastStub) Create(_ context.Context, _ auth.Principal, key uuid.UUID, message string, _ string) (broadcasts.Campaign, bool, error) {
 	s.key, s.message = key, message
 	return s.campaign, s.created, s.err
 }

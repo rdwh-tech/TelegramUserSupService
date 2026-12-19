@@ -33,7 +33,7 @@ func (s *webMessageStub) SendOperator(_ context.Context, _ auth.Principal, id uu
 	s.text = text
 	return messages.Message{ID: uuid.New(), TicketID: id, SenderType: "operator", Content: text, DeliveryStatus: "pending", CreatedAt: time.Now()}, s.err
 }
-func (s *webMessageStub) SendOperatorWithFiles(ctx context.Context, p auth.Principal, id uuid.UUID, text *string, files []messages.Upload) (messages.Message, error) {
+func (s *webMessageStub) SendOperatorWithFiles(ctx context.Context, p auth.Principal, id uuid.UUID, text *string, files []messages.Upload, _ string) (messages.Message, error) {
 	s.files = files
 	return s.SendOperator(ctx, p, id, text)
 }

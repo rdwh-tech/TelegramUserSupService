@@ -94,7 +94,7 @@ func TestSettingsRepositoryTenantIsolationAndOutbox(t *testing.T) {
 	}
 	admin := auth.Principal{User: auth.User{ID: adminID, CompanyID: &companyID, Role: auth.RoleAdmin}}
 	otherAdmin := auth.Principal{User: auth.User{ID: otherAdminID, CompanyID: &otherID, Role: auth.RoleAdmin}}
-	faq, err := service.CreateFAQ(context.Background(), admin, "Question", "Answer", 2)
+	faq, err := service.CreateFAQ(context.Background(), admin, "Question", "**Answer**", 2, "md1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestSettingsRepositoryTenantIsolationAndOutbox(t *testing.T) {
 		t.Fatalf("cross-company update error=%v", err)
 	}
 	visible, err := service.ListFAQs(context.Background(), admin)
-	if err != nil || len(visible) != 1 || visible[0].ID != faq.ID {
+	if err != nil || len(visible) != 1 || visible[0].ID != faq.ID || visible[0].Answer != "Answer" || visible[0].Source == nil || len(visible[0].Entities) < 3 {
 		t.Fatalf("own FAQs=%+v error=%v", visible, err)
 	}
 	otherVisible, err := service.ListFAQs(context.Background(), otherAdmin)
@@ -118,11 +118,11 @@ func TestSettingsRepositoryTenantIsolationAndOutbox(t *testing.T) {
 		t.Fatalf("inactive FAQ visible to bot: %+v error=%v", botFAQ, err)
 	}
 	welcome := "Добро пожаловать"
-	if _, err := service.UpdateBotSettings(context.Background(), admin, BotSettingsPatch{WelcomeMessage: &welcome}); err != nil {
+	if _, err := service.UpdateBotSettings(context.Background(), admin, BotSettingsPatch{WelcomeMessage: ptr("**" + welcome + "**"), Format: "md1"}); err != nil {
 		t.Fatal(err)
 	}
 	config, err := service.BotConfig(context.Background(), companyID)
-	if err != nil || config.WelcomeMessage != welcome {
+	if err != nil || config.WelcomeMessage != welcome || len(config.Entities) < 3 {
 		t.Fatalf("config=%+v error=%v", config, err)
 	}
 	runtime := NewBotRuntime(repo, service)

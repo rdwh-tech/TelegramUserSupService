@@ -243,7 +243,7 @@ func TestOperatorFileOnlyDoesNotCompleteFirstResponse(t *testing.T) {
 	store := &fakeStore{data: map[uuid.UUID][]byte{}}
 	s.SetFileStore(store)
 	pdf := []byte("%PDF-1.7\nbody")
-	msg, err := s.SendOperatorWithFiles(context.Background(), p, r.ticket.ID, nil, []Upload{{FileName: "report.pdf", Data: pdf}})
+	msg, err := s.SendOperatorWithFiles(context.Background(), p, r.ticket.ID, nil, []Upload{{FileName: "report.pdf", Data: pdf}}, "plain")
 	if err != nil {
 		t.Fatal(err)
 	}

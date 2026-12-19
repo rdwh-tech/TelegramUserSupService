@@ -2,8 +2,10 @@ package companies
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"gorm.io/datatypes"
 	"time"
 
 	"github.com/google/uuid"
@@ -45,13 +47,13 @@ func (r *PostgresRepository) BotSettings(ctx context.Context, companyID uuid.UUI
 		return BotSettings{}, r.fail(ctx, "get bot settings", err)
 	}
 	return BotSettings{ID: row.ID, CompanyID: row.CompanyID, TokenHash: row.BotTokenHash, TokenCiphertext: row.BotTokenCiphertext,
-		Username: row.BotUsername, WelcomeMessage: row.WelcomeMessage, IsConnected: row.IsConnected, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}, nil
+		Username: row.BotUsername, WelcomeMessage: row.WelcomeMessage, Source: row.WelcomeSource, Entities: json.RawMessage(row.WelcomeEntities), IsConnected: row.IsConnected, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}, nil
 }
 
 func (r *PostgresRepository) SaveBotSettings(ctx context.Context, settings BotSettings) error {
 	res := r.db.WithContext(ctx).Model(&models.BotConfig{}).Where("id = ? AND company_id = ?", settings.ID, settings.CompanyID).
 		Updates(map[string]any{"bot_token_hash": settings.TokenHash, "bot_token_ciphertext": settings.TokenCiphertext, "bot_username": settings.Username,
-			"welcome_message": settings.WelcomeMessage, "is_connected": settings.IsConnected, "updated_at": settings.UpdatedAt})
+			"welcome_message": settings.WelcomeMessage, "welcome_entities": datatypes.JSON(settings.Entities), "welcome_source": settings.Source, "is_connected": settings.IsConnected, "updated_at": settings.UpdatedAt})
 	if res.Error != nil {
 		return r.fail(ctx, "save bot settings", res.Error)
 	}
@@ -62,7 +64,7 @@ func (r *PostgresRepository) SaveBotSettings(ctx context.Context, settings BotSe
 }
 
 func mapFAQ(row models.CompanyFAQ) FAQ {
-	return FAQ{ID: row.ID, CompanyID: row.CompanyID, Question: row.Question, Answer: row.Answer, SortOrder: row.SortOrder,
+	return FAQ{ID: row.ID, CompanyID: row.CompanyID, Question: row.Question, Answer: row.Answer, Source: row.AnswerSource, Entities: json.RawMessage(row.Entities), SortOrder: row.SortOrder,
 		IsActive: row.IsActive, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
 }
 
@@ -95,7 +97,7 @@ func (r *PostgresRepository) FAQ(ctx context.Context, companyID, id uuid.UUID) (
 }
 
 func (r *PostgresRepository) CreateFAQ(ctx context.Context, faq FAQ) error {
-	row := models.CompanyFAQ{ID: faq.ID, CompanyID: faq.CompanyID, Question: faq.Question, Answer: faq.Answer,
+	row := models.CompanyFAQ{ID: faq.ID, CompanyID: faq.CompanyID, Question: faq.Question, Answer: faq.Answer, AnswerSource: faq.Source, Entities: datatypes.JSON(faq.Entities),
 		SortOrder: faq.SortOrder, IsActive: faq.IsActive, CreatedAt: faq.CreatedAt, UpdatedAt: faq.UpdatedAt}
 	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return r.fail(ctx, "create FAQ", err)
@@ -105,7 +107,7 @@ func (r *PostgresRepository) CreateFAQ(ctx context.Context, faq FAQ) error {
 
 func (r *PostgresRepository) SaveFAQ(ctx context.Context, faq FAQ) error {
 	res := r.db.WithContext(ctx).Model(&models.CompanyFAQ{}).Where("company_id = ? AND id = ?", faq.CompanyID, faq.ID).
-		Updates(map[string]any{"question": faq.Question, "answer": faq.Answer, "sort_order": faq.SortOrder, "is_active": faq.IsActive, "updated_at": faq.UpdatedAt})
+		Updates(map[string]any{"question": faq.Question, "answer": faq.Answer, "entities": datatypes.JSON(faq.Entities), "answer_source": faq.Source, "sort_order": faq.SortOrder, "is_active": faq.IsActive, "updated_at": faq.UpdatedAt})
 	if res.Error != nil {
 		return r.fail(ctx, "save FAQ", res.Error)
 	}

@@ -26,7 +26,7 @@ func (h *Handler) config(w http.ResponseWriter, r *http.Request) {
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
 		"company_id": config.CompanyID, "company_name": config.CompanyName, "is_company_active": config.IsCompanyActive,
-		"welcome_message": config.WelcomeMessage, "updated_at": config.UpdatedAt,
+		"welcome_message": config.WelcomeMessage, "welcome_entities": config.Entities, "updated_at": config.UpdatedAt,
 		"attachment_limits": map[string]any{"max_file_size_bytes": config.AttachmentLimits.MaxFileSizeBytes,
 			"photo_mime_types":    config.AttachmentLimits.PhotoMIMETypes,
 			"document_extensions": config.AttachmentLimits.DocumentExtensions},
@@ -45,7 +45,7 @@ func (h *Handler) faq(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]any, 0, len(items))
 	for _, item := range items {
-		out = append(out, map[string]any{"id": item.ID, "question": item.Question, "answer": item.Answer, "sort_order": item.SortOrder})
+		out = append(out, map[string]any{"id": item.ID, "question": item.Question, "answer": item.Answer, "entities": item.Entities, "sort_order": item.SortOrder})
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{"items": out})
 }

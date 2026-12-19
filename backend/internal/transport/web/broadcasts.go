@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -14,25 +15,26 @@ import (
 )
 
 type BroadcastService interface {
-	Create(context.Context, auth.Principal, uuid.UUID, string) (broadcasts.Campaign, bool, error)
+	Create(context.Context, auth.Principal, uuid.UUID, string, string) (broadcasts.Campaign, bool, error)
 	Get(context.Context, auth.Principal, uuid.UUID) (broadcasts.Campaign, error)
 }
 
 type campaignResponse struct {
-	ID              uuid.UUID  `json:"id"`
-	CompanyID       uuid.UUID  `json:"companyId"`
-	MessageText     string     `json:"messageText"`
-	Status          string     `json:"status"`
-	TotalRecipients int        `json:"totalRecipients"`
-	SentCount       int        `json:"sentCount"`
-	FailedCount     int        `json:"failedCount"`
-	StartedAt       time.Time  `json:"startedAt"`
-	CompletedAt     *time.Time `json:"completedAt"`
-	CreatedAt       time.Time  `json:"createdAt"`
+	Entities        json.RawMessage `json:"entities"`
+	ID              uuid.UUID       `json:"id"`
+	CompanyID       uuid.UUID       `json:"companyId"`
+	MessageText     string          `json:"messageText"`
+	Status          string          `json:"status"`
+	TotalRecipients int             `json:"totalRecipients"`
+	SentCount       int             `json:"sentCount"`
+	FailedCount     int             `json:"failedCount"`
+	StartedAt       time.Time       `json:"startedAt"`
+	CompletedAt     *time.Time      `json:"completedAt"`
+	CreatedAt       time.Time       `json:"createdAt"`
 }
 
 func campaignDTO(c broadcasts.Campaign) campaignResponse {
-	return campaignResponse{ID: c.ID, CompanyID: c.CompanyID, MessageText: c.MessageText,
+	return campaignResponse{ID: c.ID, CompanyID: c.CompanyID, MessageText: c.MessageText, Entities: c.Entities,
 		Status: c.Status, TotalRecipients: c.TotalRecipients, SentCount: c.SentCount, FailedCount: c.FailedCount,
 		StartedAt: c.StartedAt, CompletedAt: c.CompletedAt, CreatedAt: c.CreatedAt}
 }
@@ -50,13 +52,14 @@ func (h *Handler) createBroadcast(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		MessageText string `json:"messageText"`
+		Format      string `json:"format"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err = decode(r, &body); err != nil {
 		writeBroadcastError(w, r, broadcasts.ErrValidation)
 		return
 	}
-	campaign, created, err := h.broadcasts.Create(r.Context(), principal(r), key, body.MessageText)
+	campaign, created, err := h.broadcasts.Create(r.Context(), principal(r), key, body.MessageText, body.Format)
 	if err != nil {
 		writeBroadcastError(w, r, err)
 		return
@@ -83,6 +86,9 @@ func (h *Handler) getBroadcast(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeBroadcastError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeRichError(w, r, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, broadcasts.ErrForbidden):
 		httpjson.Error(w, http.StatusForbidden, "ACCESS_DENIED", "Access denied", requestID(r), nil)

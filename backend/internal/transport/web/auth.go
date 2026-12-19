@@ -354,6 +354,9 @@ func (h *Handler) internalSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeRichError(w, r, err) {
+		return
+	}
 	status, code, message := http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable"
 	switch {
 	case errors.Is(err, auth.ErrValidation):

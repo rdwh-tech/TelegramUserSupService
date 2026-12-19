@@ -3,6 +3,7 @@ package messages
 import (
 	"context"
 	"encoding/json"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/richtext"
 	"io"
 	"log/slog"
 	"strings"
@@ -107,10 +108,10 @@ func normalizeText(value *string, required bool) (*string, error) {
 }
 
 func (s *Service) SendOperator(ctx context.Context, p auth.Principal, ticketID uuid.UUID, content *string) (Message, error) {
-	return s.SendOperatorWithFiles(ctx, p, ticketID, content, nil)
+	return s.SendOperatorWithFiles(ctx, p, ticketID, content, nil, "plain")
 }
 
-func (s *Service) SendOperatorWithFiles(ctx context.Context, p auth.Principal, ticketID uuid.UUID, content *string, uploads []Upload) (Message, error) {
+func (s *Service) SendOperatorWithFiles(ctx context.Context, p auth.Principal, ticketID uuid.UUID, content *string, uploads []Upload, format string) (Message, error) {
 	companyID, err := webCompany(p)
 	if err != nil {
 		return Message{}, err
@@ -118,7 +119,15 @@ func (s *Service) SendOperatorWithFiles(ctx context.Context, p auth.Principal, t
 	if ticketID == uuid.Nil {
 		return Message{}, ErrValidation
 	}
-	text, err := normalizeText(content, len(uploads) == 0)
+	var source string
+	if content != nil {
+		source = *content
+	}
+	doc, err := richtext.Parse(source, format, 4000)
+	if err != nil {
+		return Message{}, err
+	}
+	text, err := normalizeText(&doc.Text, len(uploads) == 0)
 	if err != nil {
 		return Message{}, err
 	}
@@ -155,7 +164,7 @@ func (s *Service) SendOperatorWithFiles(ctx context.Context, p auth.Principal, t
 			return ErrForbidden
 		}
 		result = Message{ID: uuid.New(), TicketID: ticketID, SenderType: "operator", SenderUserID: &p.User.ID,
-			Content: text, DeliveryStatus: "pending", CreatedAt: now, Attachments: files}
+			Content: text, Entities: doc.JSON(), DeliveryStatus: "pending", CreatedAt: now, Attachments: files}
 		if e = r.Create(ctx, result); e != nil {
 			return e
 		}
@@ -187,7 +196,7 @@ func (s *Service) SendOperatorWithFiles(ctx context.Context, p auth.Principal, t
 		}
 		return s.emit(ctx, r, t, "message.operator", "bot."+companyID.String()+".message.operator", now, map[string]any{
 			"message_id": result.ID, "ticket_id": ticketID, "ticket_number": t.Number, "telegram_chat_id": t.ChatID,
-			"content": text, "attachments": botFiles, "created_at": now,
+			"content": text, "entities": result.Entities, "attachments": botFiles, "created_at": now,
 		})
 	})
 	if err != nil {

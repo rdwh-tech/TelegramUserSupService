@@ -18,8 +18,8 @@ import (
 
 type MessageService interface {
 	List(context.Context, auth.Principal, uuid.UUID) ([]messages.Message, error)
-	SendOperator(context.Context, auth.Principal, uuid.UUID, *string) (messages.Message, error)
-	SendOperatorWithFiles(context.Context, auth.Principal, uuid.UUID, *string, []messages.Upload) (messages.Message, error)
+
+	SendOperatorWithFiles(context.Context, auth.Principal, uuid.UUID, *string, []messages.Upload, string) (messages.Message, error)
 	OpenWebAttachment(context.Context, auth.Principal, uuid.UUID) (messages.Attachment, io.ReadCloser, error)
 }
 
@@ -67,14 +67,15 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		var files []messages.Upload
 		text, files, err = parseMessageForm(w, r)
 		if err == nil {
-			msg, err = h.messages.SendOperatorWithFiles(r.Context(), principal(r), id, &text, files)
+			msg, err = h.messages.SendOperatorWithFiles(r.Context(), principal(r), id, &text, files, r.PostForm.Get("format"))
 		}
 	} else if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		var body struct {
-			Text string `json:"text"`
+			Text   string `json:"text"`
+			Format string `json:"format"`
 		}
 		if err = decode(r, &body); err == nil {
-			msg, err = h.messages.SendOperator(r.Context(), principal(r), id, &body.Text)
+			msg, err = h.messages.SendOperatorWithFiles(r.Context(), principal(r), id, &body.Text, nil, body.Format)
 		}
 	} else {
 		err = messages.ErrValidation
@@ -92,7 +93,7 @@ func parseMessageForm(w http.ResponseWriter, r *http.Request) (string, []message
 		return "", nil, messages.ErrValidation
 	}
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
-	if len(r.MultipartForm.Value["text"]) != 1 || len(r.MultipartForm.File["files"]) > 5 {
+	if len(r.MultipartForm.Value["format"]) > 1 || len(r.MultipartForm.Value["text"]) != 1 || len(r.MultipartForm.File["files"]) > 5 {
 		return "", nil, messages.ErrValidation
 	}
 	files := make([]messages.Upload, 0, len(r.MultipartForm.File["files"]))
@@ -146,11 +147,14 @@ func messageDTO(m messages.Message) map[string]any {
 			"fileUrl": "/api/attachments/" + a.ID.String() + "/file", "fileName": a.FileName, "fileSizeBytes": a.FileSizeBytes})
 	}
 	return map[string]any{"id": m.ID, "ticketId": m.TicketID, "senderType": m.SenderType,
-		"senderUserId": m.SenderUserID, "senderName": m.SenderName, "text": text, "attachments": attachments,
+		"senderUserId": m.SenderUserID, "senderName": m.SenderName, "text": text, "entities": m.Entities, "attachments": attachments,
 		"isDelivered": m.DeliveryStatus == "delivered", "createdAt": m.CreatedAt}
 }
 
 func writeMessageError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeRichError(w, r, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, messages.ErrForbidden):
 		httpjson.Error(w, http.StatusForbidden, "ACCESS_DENIED", "Access denied", requestID(r), nil)
