@@ -127,8 +127,8 @@ func TestBaselineMigrationRerun(t *testing.T) {
 	if err := db.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'").Scan(&tableCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if tableCount != 27 {
-		t.Fatalf("got %d migrated tables, want 27", tableCount)
+	if tableCount != 28 {
+		t.Fatalf("got %d migrated tables, want 28", tableCount)
 	}
 	var markerCount int64
 	if err := db.Raw("SELECT count(*) FROM companies WHERE name = ?", marker).Scan(&markerCount).Error; err != nil {
@@ -250,7 +250,7 @@ func TestAPIOneSchemaUpgradesWithoutLosingData(t *testing.T) {
 	if err := db.Raw(`SELECT version FROM schema_migrations ORDER BY version`).Scan(&versions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(versions) != "[1 2 3 4 5 6 7 8 9]" {
+	if fmt.Sprint(versions) != "[1 2 3 4 5 6 7 8 9 10]" {
 		t.Fatalf("migration versions=%v", versions)
 	}
 	var authAttemptsTable bool
@@ -296,5 +296,21 @@ func TestAPITwoMigrationRejectsConflictingClientMessagesAtomically(t *testing.T)
 	}
 	if versionTwo {
 		t.Fatal("failed API-02 migration recorded version 2")
+	}
+}
+
+func TestRichTextUpgrade(t *testing.T) {
+	db := migrationTestDatabase(t)
+	createAPIOneSchema(t, db)
+	f := seedLegacyTicket(t, db)
+	if err := db.Exec("INSERT INTO ticket_messages(ticket_id,sender_type,content) VALUES (?, 'client','**plain**')", f.ticketID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateUp(db); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := db.Raw(`SELECT content='**plain**' AND entities='[]' AND NOT has_table_privilege('analytics_svc','reply_templates','SELECT') FROM ticket_messages WHERE ticket_id=?`, f.ticketID).Scan(&ok).Error; err != nil || !ok {
+		t.Fatalf("legacy message or permissions: %v", err)
 	}
 }

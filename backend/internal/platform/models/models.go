@@ -142,15 +142,17 @@ type Company struct {
 func (Company) TableName() string { return "companies" }
 
 type BotConfig struct {
-	ID                 uuid.UUID `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
-	CompanyID          uuid.UUID `gorm:"type:uuid;not null;uniqueIndex"`
-	BotTokenHash       string    `gorm:"type:varchar(64);not null"`
-	BotUsername        *string   `gorm:"type:varchar(255)"`
-	WelcomeMessage     string    `gorm:"type:text;not null"`
-	IsConnected        bool      `gorm:"not null;default:false"`
-	BotTokenCiphertext []byte    `gorm:"type:bytea"`
-	CreatedAt          time.Time `gorm:"not null;default:now()"`
-	UpdatedAt          time.Time `gorm:"not null;default:now()"`
+	WelcomeEntities    datatypes.JSON `gorm:"-:migration;default:'[]'"`
+	WelcomeSource      *string        `gorm:"-:migration"`
+	ID                 uuid.UUID      `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
+	CompanyID          uuid.UUID      `gorm:"type:uuid;not null;uniqueIndex"`
+	BotTokenHash       string         `gorm:"type:varchar(64);not null"`
+	BotUsername        *string        `gorm:"type:varchar(255)"`
+	WelcomeMessage     string         `gorm:"type:text;not null"`
+	IsConnected        bool           `gorm:"not null;default:false"`
+	BotTokenCiphertext []byte         `gorm:"type:bytea"`
+	CreatedAt          time.Time      `gorm:"not null;default:now()"`
+	UpdatedAt          time.Time      `gorm:"not null;default:now()"`
 }
 
 func (BotConfig) TableName() string { return "bot_configs" }
@@ -184,14 +186,16 @@ type CompanySLAPolicy struct {
 func (CompanySLAPolicy) TableName() string { return "company_sla_policies" }
 
 type CompanyFAQ struct {
-	ID        uuid.UUID `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
-	CompanyID uuid.UUID `gorm:"type:uuid;not null;index"`
-	Question  string    `gorm:"type:varchar(500);not null"`
-	Answer    string    `gorm:"type:text;not null"`
-	SortOrder int       `gorm:"not null;default:0"`
-	IsActive  bool      `gorm:"not null;default:true"`
-	CreatedAt time.Time `gorm:"not null;default:now()"`
-	UpdatedAt time.Time `gorm:"not null;default:now()"`
+	Entities     datatypes.JSON `gorm:"-:migration;default:'[]'"`
+	AnswerSource *string        `gorm:"-:migration"`
+	ID           uuid.UUID      `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
+	CompanyID    uuid.UUID      `gorm:"type:uuid;not null;index"`
+	Question     string         `gorm:"type:varchar(500);not null"`
+	Answer       string         `gorm:"type:text;not null"`
+	SortOrder    int            `gorm:"not null;default:0"`
+	IsActive     bool           `gorm:"not null;default:true"`
+	CreatedAt    time.Time      `gorm:"not null;default:now()"`
+	UpdatedAt    time.Time      `gorm:"not null;default:now()"`
 }
 
 func (CompanyFAQ) TableName() string { return "company_faqs" }
@@ -256,6 +260,7 @@ type CompanyInvitation struct {
 func (CompanyInvitation) TableName() string { return "company_invitations" }
 
 type Client struct {
+	FirstName      *string   `gorm:"-:migration"`
 	ID             uuid.UUID `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
 	CompanyID      uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:uq_client_telegram_user,priority:1;index"`
 	TelegramUserID int64     `gorm:"not null;uniqueIndex:uq_client_telegram_user,priority:2"`
@@ -306,6 +311,7 @@ type TicketStatusHistory struct {
 func (TicketStatusHistory) TableName() string { return "ticket_status_history" }
 
 type TicketMessage struct {
+	Entities          datatypes.JSON    `gorm:"-:migration;default:'[]'"`
 	ID                uuid.UUID         `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
 	TicketID          uuid.UUID         `gorm:"type:uuid;not null;index"`
 	SenderType        MessageSenderType `gorm:"type:message_sender_type;not null"`
@@ -360,6 +366,8 @@ type TicketSLAMetric struct {
 func (TicketSLAMetric) TableName() string { return "ticket_sla_metrics" }
 
 type BroadcastCampaign struct {
+	Entities        datatypes.JSON  `gorm:"-:migration;default:'[]'"`
+	MarkdownSource  *string         `gorm:"-:migration"`
 	ID              uuid.UUID       `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
 	CompanyID       uuid.UUID       `gorm:"type:uuid;not null;index"`
 	CreatedByUserID uuid.UUID       `gorm:"type:uuid;not null;index"`
