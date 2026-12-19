@@ -144,6 +144,20 @@ func TestTemplateTicketScope(t *testing.T) {
 	if e != nil || draft.Source != "Alice • Support" {
 		t.Fatal(draft, e)
 	}
+	if _, err := s.Render(ctx, agent, ticket, uuid.New(), 1); !errors.Is(err, ErrSettingsNotFound) {
+		t.Fatal(err)
+	}
+	other := agent
+	other.User.ID = uuid.New()
+	if _, err := s.Render(ctx, other, ticket, tpl.ID, 1); !errors.Is(err, ErrSettingsNotFound) {
+		t.Fatal(err)
+	}
+	exec("UPDATE clients SET first_name=NULL WHERE id=?", client)
+	agent.User.Role = auth.RoleOperatorL2
+	missing, err := s.Render(ctx, agent, ticket, tpl.ID, 1)
+	if err != nil || len(missing.Missing) != 1 || missing.Missing[0] != "first_name" || missing.Source != "{{first_name}} • Support" {
+		t.Fatal(missing, err)
+	}
 	tpl.Archived = true
 	if _, e = s.Replace(ctx, admin, tpl); e != nil {
 		t.Fatal(e)

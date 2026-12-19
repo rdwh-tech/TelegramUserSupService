@@ -47,6 +47,10 @@ func TestTemplateHTTP(t *testing.T) {
 		status             int
 		want               string
 	}{
+		{"POST", path, "{", 422, "VALIDATION"},
+		{"POST", "/api/format/preview", "{", 422, "VALIDATION"},
+		{"POST", "/api/tickets/" + id.String() + "/reply-templates/bad/render", "{}", 422, "VALIDATION"},
+		{"POST", "/api/format/preview", `{"source":"{{first_name}}","target":"message"}`, 422, "UNRESOLVED_VARIABLE"},
 		{"GET", path + "?q=Test&category=FAQ&archived=true", "", 200, `"archived":true`},
 		{"GET", path + "?archived=no", "", 422, "VALIDATION"},
 		{"POST", "/api/tickets/" + id.String() + "/reply-templates/" + uuid.NewString() + "/render", `{"version":3}`, 200, `"missing":[]`},
