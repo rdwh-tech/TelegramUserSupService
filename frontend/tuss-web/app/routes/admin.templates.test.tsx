@@ -74,3 +74,35 @@ it("restores archived templates using their current version", async () => {
   fireEvent.click(await screen.findByText("Восстановить"));
   await waitFor(() => expect(save).toHaveBeenCalledWith(item));
 });
+
+it("reuses the create key after timeout and rotates it when the draft changes", async () => {
+  vi.spyOn(templatesApi, "list").mockResolvedValue([]);
+  const create = vi
+    .spyOn(templatesApi, "create")
+    .mockRejectedValueOnce(new Error("timeout"))
+    .mockRejectedValueOnce(new Error("timeout"))
+    .mockResolvedValue(item);
+  render("admin");
+  fireEvent.click(screen.getByText("Создать шаблон"));
+  const save = screen.getByText("Сохранить");
+  expect(save).toBeDisabled();
+  const fill = (name: RegExp, value: string) =>
+    fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
+  fill(/^Название/, "Ответ");
+  fill(/^Категория/, "Общие");
+  fill(/^Текст шаблона/, "Текст");
+  for (let i = 0; i < 2; i++) {
+    fireEvent.click(save);
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(i + 1));
+    await screen.findByText(/Не удалось выполнить запрос/);
+  }
+  const key = create.mock.calls[0][1];
+  expect(key).toBeTruthy();
+  expect(create.mock.calls[1][1]).toBe(key);
+  fill(/^Текст шаблона/, "Новая версия");
+  fireEvent.click(save);
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
+  expect(create.mock.calls[2][1]).not.toBe(key);
+  expect(create.mock.calls[2][0].source).toBe("Новая версия");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
