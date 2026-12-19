@@ -1,3 +1,5 @@
+import { RichText, type Format } from "~/components/shared/RichText";
+import { FormatTools, unresolved } from "~/components/shared/FormatTools";
 // app/components/settings/FAQSettingsTab.tsx
 import React, { useState } from "react";
 import {
@@ -39,6 +41,8 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
   const [deletingItem, setDeletingItem] = useState<FAQItem | null>(null);
 
   const [questionInput, setQuestionInput] = useState("");
+  const input = React.useRef<HTMLTextAreaElement>(null);
+  const [format, setFormat] = useState<Format>("plain");
   const [answerInput, setAnswerInput] = useState("");
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -94,6 +98,7 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
   });
 
   const handleOpenCreate = () => {
+    setFormat("plain");
     setQuestionInput("");
     setAnswerInput("");
     setModalError(null);
@@ -103,7 +108,8 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
   const handleOpenEdit = (item: FAQItem) => {
     setEditingItem(item);
     setQuestionInput(item.question);
-    setAnswerInput(item.answer);
+    setAnswerInput(item.source ?? item.answer);
+    setFormat(item.format ?? "plain");
     setModalError(null);
   };
 
@@ -117,6 +123,7 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
     createMutation.mutate({
       question: questionInput.trim(),
       answer: answerInput.trim(),
+      ...(format === "md1" ? { format } : {}),
     });
   };
 
@@ -133,6 +140,7 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
       payload: {
         question: questionInput.trim(),
         answer: answerInput.trim(),
+        format,
       },
     });
   };
@@ -209,17 +217,13 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
         }}
       >
         {faqs.length === 0 ? (
-          <Box
-            sx={{ py: 6, textAlign: "center" }}
-            data-testid="faq-empty-state"
-          >
+          <Box sx={{ py: 6, textAlign: "center" }} data-testid="faq-empty-state">
             <Box
               sx={{
                 width: 48,
                 height: 48,
                 borderRadius: "50%",
-                bgcolor: (theme) =>
-                  theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.08)" : "#E7F0FF",
+                bgcolor: (theme) => (theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.08)" : "#E7F0FF"),
                 color: "primary.main",
                 display: "flex",
                 alignItems: "center",
@@ -247,13 +251,18 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
                       theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.02)" : "#FAFAFC",
                   }}
                 >
-                  <TableCell sx={{ fontWeight: 600, color: "text.secondary", fontSize: "0.8rem", width: 280 }}>
+                  <TableCell
+                    sx={{ fontWeight: 600, color: "text.secondary", fontSize: "0.8rem", width: 280 }}
+                  >
                     Вопрос
                   </TableCell>
                   <TableCell sx={{ fontWeight: 600, color: "text.secondary", fontSize: "0.8rem" }}>
                     Ответ
                   </TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 600, color: "text.secondary", fontSize: "0.8rem", width: 110 }}>
+                  <TableCell
+                    align="right"
+                    sx={{ fontWeight: 600, color: "text.secondary", fontSize: "0.8rem", width: 110 }}
+                  >
                     Действия
                   </TableCell>
                 </TableRow>
@@ -276,7 +285,7 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
                     </TableCell>
                     <TableCell sx={{ verticalAlign: "top" }}>
                       <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "pre-line" }}>
-                        {item.answer}
+                        <RichText text={item.answer} entities={item.entities} />
                       </Typography>
                     </TableCell>
                     <TableCell align="right" sx={{ verticalAlign: "top" }}>
@@ -353,7 +362,16 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
                 }}
               />
 
+              <FormatTools
+                input={input}
+                value={answerInput}
+                change={setAnswerInput}
+                format={format}
+                setFormat={setFormat}
+                target="faq"
+              />
               <TextField
+                inputRef={input}
                 label="Ответ"
                 value={answerInput}
                 onChange={(e) => {
@@ -385,7 +403,12 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
             <M3Button
               type="submit"
               variant="contained"
-              disabled={createMutation.isPending || updateMutation.isPending}
+              disabled={
+                Array.from(answerInput).length > 10000 ||
+                (format === "md1" && unresolved(answerInput)) ||
+                createMutation.isPending ||
+                updateMutation.isPending
+              }
               isLoading={createMutation.isPending || updateMutation.isPending}
               data-testid="submit-faq-btn"
             >
@@ -406,12 +429,11 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
           paper: { sx: { borderRadius: 2, p: 1 } },
         }}
       >
-        <DialogTitle sx={{ pb: 1, fontWeight: 700, fontSize: "1.1rem" }}>
-          Удалить запись FAQ?
-        </DialogTitle>
+        <DialogTitle sx={{ pb: 1, fontWeight: 700, fontSize: "1.1rem" }}>Удалить запись FAQ?</DialogTitle>
         <DialogContent sx={{ pt: 1 }}>
           <Typography variant="body2" color="text.secondary">
-            Вы уверены, что хотите удалить вопрос <strong>«{deletingItem?.question}»</strong>? Вопрос перестанет предлагаться клиентам в Telegram-боте.
+            Вы уверены, что хотите удалить вопрос <strong>«{deletingItem?.question}»</strong>? Вопрос
+            перестанет предлагаться клиентам в Telegram-боте.
           </Typography>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5, pt: 1 }}>

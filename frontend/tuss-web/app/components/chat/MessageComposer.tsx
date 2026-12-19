@@ -1,19 +1,13 @@
+import { type Format } from "~/components/shared/RichText";
+import { FormatTools, unresolved } from "~/components/shared/FormatTools";
 // app/components/chat/MessageComposer.tsx
 import React, { useState, useRef } from "react";
-import {
-  Box,
-  TextField,
-  IconButton,
-  Stack,
-  Chip,
-  Tooltip,
-  Alert,
-  CircularProgress,
-} from "@mui/material";
+import { Box, TextField, IconButton, Stack, Chip, Tooltip, Alert, CircularProgress } from "@mui/material";
 import { M3Icon } from "~/components/ui/M3Icon";
 
 export interface MessageComposerProps {
-  onSendMessage: (text: string, files: File[]) => Promise<void>;
+  ticketId?: string;
+  onSendMessage: (text: string, files: File[], format?: Format) => Promise<void>;
   disabled?: boolean;
   isSending?: boolean;
   placeholder?: string;
@@ -23,18 +17,26 @@ const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // 20 МБ (SRS FR-WEB-11)
 const ALLOWED_EXTENSIONS = ".jpg,.jpeg,.png,.webp,.pdf,.docx,.txt,.zip";
 
 export const MessageComposer: React.FC<MessageComposerProps> = ({
+  ticketId,
   onSendMessage,
   disabled = false,
   isSending = false,
   placeholder = "Напишите ответ клиенту... (Enter для отправки, Shift + Enter для новой строки)",
 }) => {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [format, setFormat] = useState<Format>("plain");
   const [text, setText] = useState("");
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const canSend = (text.trim().length > 0 || attachedFiles.length > 0) && !disabled && !isSending;
+  const canSend =
+    Array.from(text).length <= 4000 &&
+    !(format === "md1" && unresolved(text)) &&
+    (text.trim().length > 0 || attachedFiles.length > 0) &&
+    !disabled &&
+    !isSending;
 
   const handleSend = async () => {
     if (!canSend) return;
@@ -44,7 +46,8 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     setFileError(null);
 
     try {
-      await onSendMessage(currentText, currentFiles);
+      if (format === "plain") await onSendMessage(currentText, currentFiles);
+      else await onSendMessage(currentText, currentFiles, format);
       // Очищаем поле только при успешной отправке
       setText("");
       setAttachedFiles([]);
@@ -52,7 +55,11 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         fileInputRef.current.value = "";
       }
     } catch (err: any) {
-      console.error("Ошибка при отправке сообщения:", err);
+      setFileError(
+        err?.response?.data?.error?.code === "UNSAFE_LINK"
+          ? "Допустимы только ссылки HTTP и HTTPS."
+          : "Сообщение не отправлено. Проверьте текст и повторите попытку.",
+      );
       // Текст и вложения сохраняются в форме при сетевом сбое (FR-WEB-11)
     }
   };
@@ -81,9 +88,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     }
 
     if (oversizedFileName) {
-      setFileError(
-        `Файл «${oversizedFileName}» слишком большой. Максимальный размер вложения — 20 МБ.`
-      );
+      setFileError(`Файл «${oversizedFileName}» слишком большой. Максимальный размер вложения — 20 МБ.`);
     } else {
       setFileError(null);
       setAttachedFiles((prev) => [...prev, ...newFiles]);
@@ -109,13 +114,20 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         bgcolor: "background.paper",
       }}
     >
-      {/* Ошибка валидации размера файла */}
+      {!disabled && !isSending && (
+        <Box sx={{ mb: 1 }}>
+          <FormatTools
+            input={input}
+            value={text}
+            change={setText}
+            target="message"
+            format={format}
+            setFormat={setFormat}
+          />
+        </Box>
+      )}
       {fileError && (
-        <Alert
-          severity="warning"
-          onClose={() => setFileError(null)}
-          sx={{ mb: 1.5, borderRadius: 1.5 }}
-        >
+        <Alert severity="warning" onClose={() => setFileError(null)} sx={{ mb: 1.5, borderRadius: 1.5 }}>
           {fileError}
         </Alert>
       )}
@@ -137,8 +149,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                 )
               }
               sx={{
-                bgcolor: (theme) =>
-                  theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.08)" : "#F1F4FB",
+                bgcolor: (theme) => (theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.08)" : "#F1F4FB"),
                 borderRadius: 1,
               }}
             />
@@ -173,7 +184,8 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                 borderColor: "divider",
                 color: (theme) => (theme.palette.mode === "dark" ? "text.primary" : "primary.main"),
                 "&:hover": {
-                  bgcolor: (theme) => (theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.1)" : "#E7EDFA"),
+                  bgcolor: (theme) =>
+                    theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.1)" : "#E7EDFA",
                 },
               }}
             >
@@ -184,6 +196,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
 
         {/* Текстовое поле ввода */}
         <TextField
+          inputRef={input}
           fullWidth
           multiline
           minRows={1}
@@ -209,8 +222,8 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                     ? "rgba(255, 255, 255, 0.04)"
                     : "#F8F9FE"
                   : theme.palette.mode === "dark"
-                  ? "rgba(255, 255, 255, 0.07)"
-                  : "#FAFAFD",
+                    ? "rgba(255, 255, 255, 0.07)"
+                    : "#FAFAFD",
               fontSize: "0.9375rem",
               "& fieldset": {
                 borderColor: (theme) =>
@@ -248,7 +261,8 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                     : (theme) => (theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.08)" : "#E2E2E6"),
                 },
                 "&.Mui-disabled": {
-                  bgcolor: (theme) => (theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.06)" : "#E2E2E6"),
+                  bgcolor: (theme) =>
+                    theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.06)" : "#E2E2E6",
                   color: (theme) => (theme.palette.mode === "dark" ? "rgba(255, 255, 255, 0.25)" : "#A0A2AA"),
                 },
               }}

@@ -72,6 +72,7 @@ export const ticketsApi = {
     if (payload.attachments && payload.attachments.length > 0) {
       const formData = new FormData();
       formData.append("text", payload.text);
+      if (payload.format) formData.append("format",payload.format);
       payload.attachments.forEach((file) => formData.append("files", file));
 
       const { data } = await apiClient.post<TicketMessage>(
@@ -84,7 +85,7 @@ export const ticketsApi = {
 
     const { data } = await apiClient.post<TicketMessage>(
       `/tickets/${payload.ticketId}/messages`,
-      { text: payload.text }
+      { text: payload.text, format: payload.format }
     );
     return data;
   },

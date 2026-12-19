@@ -1,3 +1,5 @@
+import { type Format } from "~/components/shared/RichText";
+import { FormatTools, unresolved } from "~/components/shared/FormatTools";
 // app/components/settings/TelegramBotTab.tsx
 import React, { useState, useEffect } from "react";
 import {
@@ -28,6 +30,8 @@ interface TelegramBotTabProps {
 export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }) => {
   const [tokenInput, setTokenInput] = useState("");
   const [showToken, setShowToken] = useState(false);
+  const input = React.useRef<HTMLTextAreaElement>(null);
+  const [format, setFormat] = useState<Format>("plain");
   const [welcomeMessage, setWelcomeMessage] = useState("");
   const [isReplaceModalOpen, setIsReplaceModalOpen] = useState(false);
   const [replaceTokenInput, setReplaceTokenInput] = useState("");
@@ -46,7 +50,8 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
 
   useEffect(() => {
     if (botConfig) {
-      setWelcomeMessage(botConfig.welcomeMessage || "");
+      setWelcomeMessage(botConfig.source ?? botConfig.welcomeMessage ?? "");
+      setFormat(botConfig.format ?? "plain");
       if (botConfig.botToken) {
         setTokenInput(botConfig.botToken);
       }
@@ -54,7 +59,7 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
   }, [botConfig]);
 
   const updateBotMutation = useMutation({
-    mutationFn: (payload: { botToken?: string; welcomeMessage?: string }) =>
+    mutationFn: (payload: { botToken?: string; welcomeMessage?: string; format?: Format }) =>
       companyApi.updateBotConfig(payload),
     onSuccess: () => {
       setError(null);
@@ -94,7 +99,7 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
   // Сохранение приветственного сообщения
   const handleSaveWelcome = (e: React.FormEvent) => {
     e.preventDefault();
-    updateBotMutation.mutate({ welcomeMessage: welcomeMessage.trim() });
+    updateBotMutation.mutate({ welcomeMessage: welcomeMessage.trim(), format });
   };
 
   const handleConfirmReplace = (e: React.FormEvent) => {
@@ -254,11 +259,7 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
                     input: {
                       endAdornment: (
                         <InputAdornment position="end">
-                          <IconButton
-                            onClick={() => setShowToken(!showToken)}
-                            edge="end"
-                            size="small"
-                          >
+                          <IconButton onClick={() => setShowToken(!showToken)} edge="end" size="small">
                             <M3Icon name={showToken ? "visibility_off" : "visibility"} size={18} />
                           </IconButton>
                         </InputAdornment>
@@ -304,7 +305,16 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
 
         <form onSubmit={handleSaveWelcome}>
           <Stack spacing={2}>
+            <FormatTools
+              input={input}
+              value={welcomeMessage}
+              change={setWelcomeMessage}
+              format={format}
+              setFormat={setFormat}
+              target="welcome"
+            />
             <TextField
+              inputRef={input}
               value={welcomeMessage}
               onChange={(e) => setWelcomeMessage(e.target.value)}
               fullWidth
@@ -323,7 +333,11 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
               <M3Button
                 type="submit"
                 variant="outlined"
-                disabled={updateBotMutation.isPending}
+                disabled={
+                  updateBotMutation.isPending ||
+                  Array.from(welcomeMessage).length > 4000 ||
+                  (format === "md1" && unresolved(welcomeMessage))
+                }
                 data-testid="save-welcome-btn"
               >
                 {updateBotMutation.isPending ? "Сохранение..." : "Сохранить приветствие"}
@@ -376,7 +390,11 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
 
           <DialogContent sx={{ pt: 1.5 }}>
             {replaceError && (
-              <Alert severity="error" sx={{ mb: 2, borderRadius: 1.5, fontSize: "0.825rem" }} data-testid="replace-error-alert">
+              <Alert
+                severity="error"
+                sx={{ mb: 2, borderRadius: 1.5, fontSize: "0.825rem" }}
+                data-testid="replace-error-alert"
+              >
                 {replaceError}
               </Alert>
             )}
@@ -392,8 +410,13 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
                 borderColor: "error.main",
               }}
             >
-              <Typography variant="caption" color="error.main" sx={{ fontWeight: 600, display: "block", lineHeight: 1.4 }}>
-                Внимание: замена токена бота приведет к принудительному сбросу всех активных сессий клиентов и остановке текущих диалогов.
+              <Typography
+                variant="caption"
+                color="error.main"
+                sx={{ fontWeight: 600, display: "block", lineHeight: 1.4 }}
+              >
+                Внимание: замена токена бота приведет к принудительному сбросу всех активных сессий клиентов и
+                остановке текущих диалогов.
               </Typography>
             </Box>
 
