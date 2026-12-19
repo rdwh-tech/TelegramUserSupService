@@ -165,7 +165,7 @@ func (s *SettingsService) UpdateBotSettings(ctx context.Context, p auth.Principa
 	if patch.WelcomeMessage == nil && (patch.Token == nil || patch.Format != "") {
 		return BotSettings{}, ErrSettingsValidation
 	}
-	if patch.WelcomeMessage != nil && (strings.TrimSpace(*patch.WelcomeMessage) == "" || utf8.RuneCountInString(*patch.WelcomeMessage) > 4000) {
+	if patch.WelcomeMessage != nil && (strings.TrimSpace(*patch.WelcomeMessage) == "") {
 		return BotSettings{}, ErrSettingsValidation
 	}
 	var welcome richtext.Document
@@ -212,7 +212,10 @@ func (s *SettingsService) UpdateBotSettings(ctx context.Context, p auth.Principa
 			}
 			current.TokenHash, current.TokenCiphertext, current.Username, current.IsConnected = tokenHash, encrypted, &username, true
 		}
-		if patch.WelcomeMessage != nil && (welcome.Text != current.WelcomeMessage || patch.Format != "" && (patch.Format == "plain" && current.Source != nil || patch.Format == "md1" && (current.Source == nil || *current.Source != *welcome.Source))) {
+		oldSource, oldFormat := richtext.Editable(current.WelcomeMessage, current.Source)
+		newSource, newFormat := richtext.Editable(welcome.Text, welcome.Source)
+		changedStyle := patch.Format != "" && (oldFormat != newFormat || oldSource != newSource)
+		if patch.WelcomeMessage != nil && (welcome.Text != current.WelcomeMessage || changedStyle) {
 			current.WelcomeMessage = welcome.Text
 			current.Source = welcome.Source
 			current.Entities = welcome.JSON()

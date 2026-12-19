@@ -127,9 +127,11 @@ func (s *Service) SendOperatorWithFiles(ctx context.Context, p auth.Principal, t
 	if err != nil {
 		return Message{}, err
 	}
-	text, err := normalizeText(&doc.Text, len(uploads) == 0)
-	if err != nil {
-		return Message{}, err
+	var text *string
+	if strings.TrimSpace(doc.Text) != "" {
+		text = &doc.Text
+	} else if len(uploads) == 0 || doc.Text != "" {
+		return Message{}, ErrValidation
 	}
 	if len(uploads) > 5 || (len(uploads) > 0 && s.store == nil) {
 		return Message{}, ErrValidation
