@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
 	"io"
 	"log/slog"
 	"net/http"
@@ -41,6 +42,7 @@ type StaffService interface {
 	Reject(context.Context, auth.Principal, uuid.UUID) error
 }
 type Handler struct {
+	dispatch   *dispatch.Service
 	templates  TemplateService
 	auth       AuthService
 	companies  CompanyService
@@ -112,6 +114,9 @@ func (h *Handler) Routes(r chi.Router) {
 		p.Get("/api/operator/invitations/pending", h.pending)
 		p.Post("/api/operator/invitations/{invitationId}/accept", h.accept)
 		p.Post("/api/operator/invitations/{invitationId}/reject", h.reject)
+		if h.dispatch != nil {
+			h.dispatchRoutes(p)
+		}
 		if h.templates != nil {
 			h.templateRoutes(p)
 		}
