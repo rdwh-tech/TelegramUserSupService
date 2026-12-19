@@ -1,0 +1,102 @@
+{
+  "RichText": {
+    "text": "👋 Привет",
+    "entities": [
+      {
+        "type": "bold",
+        "offset": 3,
+        "length": 6
+      }
+    ]
+  },
+  "Template": {
+    "id": "00000012-0000-4000-8000-000000000001",
+    "title": "Приветствие",
+    "category": "Общее",
+    "source": "**{{greeting}}**",
+    "version": 1,
+    "archived": false,
+    "updatedAt": "2026-12-19T10:00:00Z"
+  },
+  "Desk": {
+    "serverTime": "2026-12-19T10:00:07Z",
+    "settings": {
+      "mode": "auto",
+      "version": 2,
+      "offerSeconds": 45,
+      "skipLimit": 2,
+      "cooldownSeconds": 60,
+      "offlineSeconds": 45
+    },
+    "presence": {
+      "operatorId": "00000003-0000-4000-8000-000000000001",
+      "level": "l1",
+      "availability": "available",
+      "online": true,
+      "activeTicketId": null,
+      "skipsUsed": 2,
+      "version": 2,
+      "lastSeenAt": "2026-12-19T10:00:06Z"
+    },
+    "offer": {
+      "id": "00000006-0000-4000-8000-000000000001",
+      "ticketId": "00000004-0000-4000-8000-000000000001",
+      "ticketNumber": 1042,
+      "level": "l1",
+      "queuedAt": "2026-12-19T10:00:00Z",
+      "offeredAt": "2026-12-19T10:00:05Z",
+      "expiresAt": "2026-12-19T10:00:50Z",
+      "canSkip": false
+    }
+  },
+  "Decision": {
+    "offerId": "00000006-0000-4000-8000-000000000001",
+    "ticketId": "00000004-0000-4000-8000-000000000001",
+    "outcome": "accepted",
+    "decidedAt": "2026-12-19T10:00:15Z"
+  },
+  "DispatchStats": {
+    "accepted": 1,
+    "skipped": 0,
+    "expired": 0,
+    "cancelled": 0,
+    "acceptance_rate": 1,
+    "median_accept_seconds": 10,
+    "median_queue_seconds": 15
+  },
+  "ClientTicket": {
+    "id": "00000004-0000-4000-8000-000000000001",
+    "ticketNumber": 1042,
+    "status": "in_progress",
+    "level": "l1",
+    "cycle": 1,
+    "assigned": true,
+    "canRate": false,
+    "canReopen": false,
+    "createdAt": "2026-12-19T10:00:00Z"
+  },
+  "ClientMessage": {
+    "id": "00000005-0000-4000-8000-000000000001",
+    "ticketId": "00000004-0000-4000-8000-000000000001",
+    "seq": 1,
+    "sender": "operator",
+    "text": "👋 Привет",
+    "entities": [
+      {
+        "type": "bold",
+        "offset": 3,
+        "length": 6
+      }
+    ],
+    "attachments": [],
+    "createdAt": "2026-12-19T10:00:20Z"
+  },
+  "Error": {
+    "error": {
+      "code": "OFFER_EXPIRED",
+      "message": "Время истекло",
+      "details": null,
+      "request_id": "00000009-0000-4000-8000-000000000001"
+    }
+  }
+}

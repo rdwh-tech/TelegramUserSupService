@@ -1,0 +1,16 @@
+{
+  "CreateBroadcast": {
+    "messageText": "👋 **Привет**",
+    "format": "md1"
+  },
+  "CreateFAQ": {
+    "question": "Режим работы?",
+    "answer": "**Каждый день**",
+    "sortOrder": 1,
+    "format": "md1"
+  },
+  "UpdateBotConfig": {
+    "welcomeMessage": "👋 **Привет**",
+    "format": "md1"
+  }
+}

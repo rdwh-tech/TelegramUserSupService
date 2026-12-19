@@ -1,0 +1,812 @@
+---
+openapi: 3.0.3
+info:
+  title: TUSS • MVP + изменения • web
+  version: 1.1.0-draft
+servers:
+- url: "/api"
+security:
+- userBearer: []
+paths:
+  "/broadcasts":
+    post:
+      operationId: createBroadcast
+      description: Administrator starts a campaign for a frozen snapshot of company clients. Retrying the same Idempotency-Key and message returns the same
+        campaign.
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateBroadcast"
+      responses:
+        '201':
+          description: Campaign started
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/BroadcastCampaign"
+        '200':
+          description: Same campaign returned for a repeated request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/BroadcastCampaign"
+        '409':
+          description: Idempotency key reused for different content
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        default:
+          "$ref": "#/components/responses/Error"
+  "/broadcasts/{campaignId}":
+    parameters:
+    - name: campaignId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      operationId: getBroadcast
+      description: Administrator reads the campaign state and cumulative delivery results.
+      responses:
+        '200':
+          description: Campaign state
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/BroadcastCampaign"
+        default:
+          "$ref": "#/components/responses/Error"
+  "/tickets/queue/l1":
+    get:
+      operationId: listL1Queue
+      description: Unassigned new L1 tickets in the user's company; admin and L1 operator only.
+      responses:
+        '200':
+          "$ref": "#/components/responses/TicketList"
+        default:
+          "$ref": "#/components/responses/Error"
+  "/tickets/queue/l2":
+    get:
+      operationId: listL2Queue
+      description: Unassigned escalated in-progress L2 tickets in the user's company; admin and L2 operator only.
+      responses:
+        '200':
+          "$ref": "#/components/responses/TicketList"
+        default:
+          "$ref": "#/components/responses/Error"
+  "/tickets/{ticketId}":
+    parameters:
+    - "$ref": "#/components/parameters/TicketID"
+    get:
+      operationId: getTicket
+      responses:
+        '200':
+          "$ref": "#/components/responses/Ticket"
+        default:
+          "$ref": "#/components/responses/Error"
+  "/tickets/{ticketId}/assign":
+    parameters:
+    - "$ref": "#/components/parameters/TicketID"
+    post:
+      operationId: assignTicket
+      description: Assigns an unclaimed ticket to an available operator on the matching line and atomically records history and outbox events.
+      responses:
+        '200':
+          "$ref": "#/components/responses/Ticket"
+        default:
+          "$ref": "#/components/responses/Error"
+        '409':
+          description: AUTO_ASSIGNMENT_ENABLED / ACTIVE_TICKET_EXISTS / TICKET_ALREADY_TAKEN
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/tickets/{ticketId}/messages":
+    parameters:
+    - "$ref": "#/components/parameters/TicketID"
+    get:
+      operationId: listTicketMessages
+      responses:
+        '200':
+          description: Chronological messages
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  "$ref": "#/components/schemas/Message"
+        default:
+          "$ref": "#/components/responses/Error"
+    post:
+      operationId: sendOperatorMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - text
+              properties:
+                text:
+                  type: string
+                format:
+                  type: string
+                  enum:
+                  - plain
+                  - md1
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - text
+              properties:
+                text:
+                  type: string
+                  maxLength: 4000
+                files:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: string
+                    format: binary
+                format:
+                  type: string
+                  enum:
+                  - plain
+                  - md1
+      responses:
+        '201':
+          description: Pending message
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Message"
+        default:
+          "$ref": "#/components/responses/Error"
+  "/company/bot":
+    get:
+      operationId: getCompanyBot
+      responses:
+        '200':
+          description: Bot configuration with masked token
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/BotConfig"
+        default:
+          "$ref": "#/components/responses/Error"
+    put:
+      operationId: updateCompanyBot
+      description: First bot connection verifies the Telegram token and stores it encrypted. Replacing a connected bot is deferred and returns BOT_REPLACEMENT_DEFERRED.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateBotConfig"
+      responses:
+        '200':
+          description: Bot configuration
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/BotConfig"
+        '409':
+          "$ref": "#/components/responses/Error"
+        default:
+          "$ref": "#/components/responses/Error"
+  "/company/faqs":
+    get:
+      operationId: listCompanyFAQs
+      responses:
+        '200':
+          description: FAQs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  "$ref": "#/components/schemas/FAQ"
+        default:
+          "$ref": "#/components/responses/Error"
+    post:
+      operationId: createCompanyFAQ
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateFAQ"
+      responses:
+        '201':
+          description: FAQ
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/FAQ"
+        default:
+          "$ref": "#/components/responses/Error"
+  "/company/faqs/{faqId}":
+    parameters:
+    - "$ref": "#/components/parameters/FAQID"
+    put:
+      operationId: updateCompanyFAQ
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateFAQ"
+      responses:
+        '200':
+          description: FAQ
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/FAQ"
+        default:
+          "$ref": "#/components/responses/Error"
+    delete:
+      operationId: deleteCompanyFAQ
+      responses:
+        '204':
+          description: Deleted
+        default:
+          "$ref": "#/components/responses/Error"
+components:
+  securitySchemes:
+    userBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    CreateBroadcast:
+      type: object
+      required:
+      - messageText
+      additionalProperties: false
+      properties:
+        messageText:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        format:
+          type: string
+          enum:
+          - plain
+          - md1
+    BroadcastCampaign:
+      type: object
+      required:
+      - id
+      - companyId
+      - messageText
+      - status
+      - totalRecipients
+      - sentCount
+      - failedCount
+      - startedAt
+      - completedAt
+      - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        companyId:
+          type: string
+          format: uuid
+        messageText:
+          type: string
+        status:
+          type: string
+          enum:
+          - in_progress
+          - completed
+          - failed
+        totalRecipients:
+          type: integer
+          minimum: 0
+        sentCount:
+          type: integer
+          minimum: 0
+        failedCount:
+          type: integer
+          minimum: 0
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        entities:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Entity"
+    ErrorEnvelope:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          - request_id
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              nullable: true
+            request_id:
+              type: string
+              format: uuid
+    Message:
+      type: object
+      required:
+      - id
+      - ticketId
+      - senderType
+      - text
+      - isDelivered
+      - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        ticketId:
+          type: string
+          format: uuid
+        senderType:
+          type: string
+          enum:
+          - client
+          - operator
+          - system
+        senderUserId:
+          type: string
+          format: uuid
+          nullable: true
+        senderName:
+          type: string
+          nullable: true
+        text:
+          type: string
+        attachments:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Attachment"
+        isDelivered:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        entities:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Entity"
+    BotConfig:
+      type: object
+      required:
+      - id
+      - companyId
+      - botToken
+      - botUsername
+      - welcomeMessage
+      - isConnected
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        companyId:
+          type: string
+          format: uuid
+        botToken:
+          type: string
+          description: Masked value only
+        botUsername:
+          type: string
+          nullable: true
+        welcomeMessage:
+          type: string
+        isConnected:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        entities:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Entity"
+        format:
+          type: string
+          enum:
+          - plain
+          - md1
+        source:
+          type: string
+    UpdateBotConfig:
+      type: object
+      properties:
+        botToken:
+          type: string
+          format: password
+          writeOnly: true
+        welcomeMessage:
+          type: string
+        format:
+          type: string
+          enum:
+          - plain
+          - md1
+    FAQ:
+      type: object
+      required:
+      - id
+      - companyId
+      - question
+      - answer
+      - sortOrder
+      - isActive
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        companyId:
+          type: string
+          format: uuid
+        question:
+          type: string
+        answer:
+          type: string
+        sortOrder:
+          type: integer
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        entities:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Entity"
+        format:
+          type: string
+          enum:
+          - plain
+          - md1
+        source:
+          type: string
+    CreateFAQ:
+      type: object
+      required:
+      - question
+      - answer
+      properties:
+        question:
+          type: string
+          minLength: 1
+        answer:
+          type: string
+          minLength: 1
+        sortOrder:
+          type: integer
+        format:
+          type: string
+          enum:
+          - plain
+          - md1
+    UpdateFAQ:
+      type: object
+      properties:
+        question:
+          type: string
+          minLength: 1
+        answer:
+          type: string
+          minLength: 1
+        sortOrder:
+          type: integer
+        isActive:
+          type: boolean
+        format:
+          type: string
+          enum:
+          - plain
+          - md1
+    Entity:
+      type: object
+      required:
+      - type
+      - offset
+      - length
+      properties:
+        type:
+          type: string
+          enum:
+          - bold
+          - italic
+          - strikethrough
+          - code
+          - pre
+          - text_link
+        offset:
+          type: integer
+          minimum: 0
+        length:
+          type: integer
+          minimum: 1
+        url:
+          type: string
+          pattern: "^https?://"
+          maxLength: 2048
+    Attachment:
+      type: object
+      required:
+      - id
+      - messageId
+      - fileType
+      - fileUrl
+      - fileName
+      - fileSizeBytes
+      properties:
+        id:
+          type: string
+          format: uuid
+        messageId:
+          type: string
+          format: uuid
+        fileType:
+          type: string
+          enum:
+          - photo
+          - document
+        fileUrl:
+          type: string
+        fileName:
+          type: string
+        fileSizeBytes:
+          type: integer
+    Ticket:
+      type: object
+      required:
+      - id
+      - ticketNumber
+      - companyId
+      - clientId
+      - client
+      - assignedOperatorId
+      - slaPolicyId
+      - status
+      - escalationLevel
+      - firstMessagePreview
+      - escalationReason
+      - escalatedByUserId
+      - escalatedAt
+      - firstResponseAt
+      - closedAt
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        ticketNumber:
+          type: integer
+        companyId:
+          type: string
+          format: uuid
+        clientId:
+          type: string
+          format: uuid
+        client:
+          "$ref": "#/components/schemas/Client"
+        assignedOperatorId:
+          type: string
+          format: uuid
+          nullable: true
+        lastOperatorId:
+          type: string
+          format: uuid
+          nullable: true
+        assignedOperatorName:
+          type: string
+          nullable: true
+        slaPolicyId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - new
+          - in_progress
+          - waiting_client
+          - closed
+        escalationLevel:
+          type: string
+          enum:
+          - l1
+          - l2
+        firstMessagePreview:
+          type: string
+          nullable: true
+        escalationReason:
+          type: string
+          nullable: true
+        escalatedByUserId:
+          type: string
+          format: uuid
+          nullable: true
+        escalatedByUserName:
+          type: string
+          nullable: true
+        escalatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        firstResponseAt:
+          type: string
+          format: date-time
+          nullable: true
+        closedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        ratingScore:
+          type: integer
+          minimum: 1
+          maximum: 5
+          nullable: true
+        slaStatus:
+          type: string
+          enum:
+          - ok
+          - warning
+          - breached
+          - paused
+          nullable: true
+          description: Null until analytics calculates SLA.
+        sla:
+          "$ref": "#/components/schemas/TicketSLA"
+        reserved:
+          type: boolean
+        queuedAt:
+          type: string
+          format: date-time
+          nullable: true
+        assignmentId:
+          type: string
+          format: uuid
+          nullable: true
+    Client:
+      type: object
+      required:
+      - id
+      - companyId
+      - telegramUserId
+      - telegramChatId
+      - username
+      - fullName
+      - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        companyId:
+          type: string
+          format: uuid
+        telegramUserId:
+          type: integer
+          format: int64
+        telegramChatId:
+          type: integer
+          format: int64
+        username:
+          type: string
+          nullable: true
+        fullName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    TicketSLA:
+      type: object
+      required:
+      - frt
+      - ttr
+      properties:
+        frt:
+          "$ref": "#/components/schemas/SLATimerInfo"
+        ttr:
+          "$ref": "#/components/schemas/SLATimerInfo"
+    SLATimerInfo:
+      type: object
+      required:
+      - status
+      - remainingSeconds
+      - formattedTime
+      - isPaused
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          - warning
+          - breached
+          - paused
+        remainingSeconds:
+          type: integer
+        formattedTime:
+          type: string
+        isPaused:
+          type: boolean
+  responses:
+    Error:
+      description: Contract error
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/ErrorEnvelope"
+    TicketList:
+      description: Array shape preserved for the existing client
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              "$ref": "#/components/schemas/Ticket"
+    Ticket:
+      description: Ticket
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Ticket"
+  parameters:
+    TicketID:
+      name: ticketId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    FAQID:
+      name: faqId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid

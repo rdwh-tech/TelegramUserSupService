@@ -1,0 +1,56 @@
+{
+  "CreateTicket": {
+    "telegram_user_id": 123456789,
+    "telegram_chat_id": 123456789,
+    "username": "ivan_petrov",
+    "full_name": "Иван Петров",
+    "first_name": "Иван"
+  },
+  "ClientUpsert": {
+    "telegram_chat_id": 123456789,
+    "username": "ivan_petrov",
+    "full_name": "Иван Петров",
+    "first_name": "Иван"
+  },
+  "BotConfig": {
+    "company_id": "0b1c9a3e-5d0e-4c53-9d6e-0a7f2f6c1b11",
+    "company_name": "ООО Ромашка",
+    "is_company_active": true,
+    "welcome_message": "👋 Привет",
+    "attachment_limits": {
+      "max_file_size_bytes": 20971520,
+      "photo_mime_types": [
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
+      "document_extensions": [
+        ".pdf",
+        ".docx",
+        ".txt",
+        ".zip"
+      ]
+    },
+    "updated_at": "2026-11-18T09:00:00Z",
+    "welcome_entities": [
+      {
+        "type": "bold",
+        "offset": 3,
+        "length": 6
+      }
+    ]
+  },
+  "FAQ": {
+    "id": "5e2f3d4c-1111-4111-8111-111111111111",
+    "question": "Как создать обращение?",
+    "answer": "👋 Привет",
+    "sort_order": 1,
+    "entities": [
+      {
+        "type": "bold",
+        "offset": 3,
+        "length": 6
+      }
+    ]
+  }
+}

@@ -1,0 +1,574 @@
+---
+openapi: 3.0.3
+info:
+  title: TUSS • MVP + изменения • bot
+  version: 1.1.0-draft
+servers:
+- url: http://api:8080
+security:
+- serviceBearer: []
+paths:
+  "/internal/bot/v1/config":
+    get:
+      operationId: getBotConfig
+      parameters:
+      - "$ref": "#/components/parameters/XRequestID"
+      responses:
+        '200':
+          description: Company bot configuration
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/BotConfig"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '429':
+          "$ref": "#/components/responses/RateLimited"
+        '503':
+          "$ref": "#/components/responses/Unavailable"
+  "/internal/bot/v1/faq":
+    get:
+      operationId: listBotFAQ
+      parameters:
+      - "$ref": "#/components/parameters/XRequestID"
+      responses:
+        '200':
+          description: Active FAQ entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/FAQ"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '429':
+          "$ref": "#/components/responses/RateLimited"
+        '503':
+          "$ref": "#/components/responses/Unavailable"
+  "/internal/bot/v1/clients/{telegram_user_id}":
+    parameters:
+    - "$ref": "#/components/parameters/TelegramUserID"
+    - "$ref": "#/components/parameters/XRequestID"
+    put:
+      operationId: upsertBotClient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ClientUpsert"
+      responses:
+        '200':
+          description: Client state
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ClientUpsertResult"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          "$ref": "#/components/responses/Forbidden"
+        '429':
+          "$ref": "#/components/responses/RateLimited"
+        '503':
+          "$ref": "#/components/responses/Unavailable"
+  "/internal/bot/v1/tickets":
+    post:
+      operationId: createBotTicket
+      parameters:
+      - "$ref": "#/components/parameters/IdempotencyKey"
+      - "$ref": "#/components/parameters/XRequestID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateTicket"
+      responses:
+        '201':
+          description: Ticket created
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/CreateTicketResult"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          description: Access denied or inactive company
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/CreateTicketForbiddenError"
+        '409':
+          description: Client already has an active ticket
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ActiveTicketConflictError"
+        '422':
+          description: Invalid ticket request
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '429':
+          "$ref": "#/components/responses/RateLimited"
+        '500':
+          description: Ticket was not created
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TicketNotCreatedError"
+        '503':
+          "$ref": "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    serviceBearer:
+      type: http
+      scheme: bearer
+  parameters:
+    XRequestID:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Canonical UUID used for end-to-end correlation; API generates one when omitted.
+      schema:
+        type: string
+        format: uuid
+    TelegramUserID:
+      name: telegram_user_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    BotConfig:
+      type: object
+      required:
+      - company_id
+      - company_name
+      - is_company_active
+      - welcome_message
+      - attachment_limits
+      - updated_at
+      properties:
+        company_id:
+          "$ref": "#/components/schemas/UUID"
+        company_name:
+          type: string
+        is_company_active:
+          type: boolean
+        welcome_message:
+          type: string
+        attachment_limits:
+          type: object
+          required:
+          - max_file_size_bytes
+          - photo_mime_types
+          - document_extensions
+          properties:
+            max_file_size_bytes:
+              type: integer
+              minimum: 1
+            photo_mime_types:
+              type: array
+              items:
+                type: string
+            document_extensions:
+              type: array
+              items:
+                type: string
+        updated_at:
+          "$ref": "#/components/schemas/Timestamp"
+        welcome_entities:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Entity"
+      example:
+        company_id: 0b1c9a3e-5d0e-4c53-9d6e-0a7f2f6c1b11
+        company_name: ООО Ромашка
+        is_company_active: true
+        welcome_message: Здравствуйте! Чем мы можем помочь?
+        attachment_limits:
+          max_file_size_bytes: 20971520
+          photo_mime_types:
+          - image/jpeg
+          - image/png
+          - image/webp
+          document_extensions:
+          - ".pdf"
+          - ".docx"
+          - ".txt"
+          - ".zip"
+        updated_at: '2026-11-18T09:00:00Z'
+    FAQ:
+      type: object
+      required:
+      - id
+      - question
+      - answer
+      - sort_order
+      properties:
+        id:
+          "$ref": "#/components/schemas/UUID"
+        question:
+          type: string
+        answer:
+          type: string
+        sort_order:
+          type: integer
+        entities:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Entity"
+      example:
+        id: 5e2f3d4c-1111-4111-8111-111111111111
+        question: Как создать обращение?
+        answer: Нажмите кнопку Написать оператору
+        sort_order: 1
+    ClientUpsert:
+      type: object
+      required:
+      - telegram_chat_id
+      - full_name
+      properties:
+        telegram_chat_id:
+          type: integer
+          format: int64
+        username:
+          type: string
+          nullable: true
+        full_name:
+          type: string
+        first_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          nullable: true
+      example:
+        telegram_chat_id: 123456789
+        username: ivan_petrov
+        full_name: Иван Петров
+    ClientUpsertResult:
+      type: object
+      required:
+      - client_id
+      - telegram_user_id
+      - created
+      properties:
+        client_id:
+          "$ref": "#/components/schemas/UUID"
+        telegram_user_id:
+          type: integer
+          format: int64
+        created:
+          type: boolean
+      example:
+        client_id: c2d8cc1c-7c3d-4ea9-a753-4ad22dff9c01
+        telegram_user_id: 123456789
+        created: false
+    CreateTicket:
+      allOf:
+      - "$ref": "#/components/schemas/ClientUpsert"
+      - type: object
+        required:
+        - telegram_user_id
+        properties:
+          telegram_user_id:
+            type: integer
+            format: int64
+      example:
+        telegram_user_id: 123456789
+        telegram_chat_id: 123456789
+        username: ivan_petrov
+        full_name: Иван Петров
+    CreateTicketResult:
+      type: object
+      required:
+      - ticket_id
+      - ticket_number
+      - status
+      - escalation_level
+      - created_at
+      properties:
+        ticket_id:
+          "$ref": "#/components/schemas/UUID"
+        ticket_number:
+          type: integer
+        status:
+          "$ref": "#/components/schemas/TicketStatus"
+        escalation_level:
+          "$ref": "#/components/schemas/EscalationLevel"
+        created_at:
+          "$ref": "#/components/schemas/Timestamp"
+      example:
+        ticket_id: 7d1c4b1e-8a0b-4d77-9c0a-2f6e4a8b3c10
+        ticket_number: 1042
+        status: new
+        escalation_level: l1
+        created_at: '2026-11-19T09:58:12Z'
+    CreateTicketForbiddenError:
+      allOf:
+      - "$ref": "#/components/schemas/ErrorEnvelope"
+      - "$ref": "#/components/schemas/CreateTicketForbiddenCode"
+    ActiveTicketConflictError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          - details
+          - request_id
+          properties:
+            code:
+              type: string
+              enum:
+              - CLIENT_ACTIVE_TICKET_EXISTS
+            message:
+              type: string
+            details:
+              type: object
+              required:
+              - ticket_id
+              - ticket_number
+              - status
+              properties:
+                ticket_id:
+                  "$ref": "#/components/schemas/UUID"
+                ticket_number:
+                  type: integer
+                status:
+                  "$ref": "#/components/schemas/TicketStatus"
+            request_id:
+              type: string
+              format: uuid
+    ValidationError:
+      allOf:
+      - "$ref": "#/components/schemas/ErrorEnvelope"
+      - "$ref": "#/components/schemas/ValidationCode"
+    TicketNotCreatedError:
+      allOf:
+      - "$ref": "#/components/schemas/ErrorEnvelope"
+      - "$ref": "#/components/schemas/TicketNotCreatedCode"
+    UUID:
+      type: string
+      format: uuid
+    Timestamp:
+      type: string
+      format: date-time
+    Entity:
+      type: object
+      required:
+      - type
+      - offset
+      - length
+      properties:
+        type:
+          type: string
+          enum:
+          - bold
+          - italic
+          - strikethrough
+          - code
+          - pre
+          - text_link
+        offset:
+          type: integer
+          minimum: 0
+        length:
+          type: integer
+          minimum: 1
+        url:
+          type: string
+          pattern: "^https?://"
+          maxLength: 2048
+    TicketStatus:
+      type: string
+      enum:
+      - new
+      - in_progress
+      - waiting_client
+      - closed
+    EscalationLevel:
+      type: string
+      enum:
+      - l1
+      - l2
+    ErrorEnvelope:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          - request_id
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: object
+              nullable: true
+              additionalProperties: true
+            request_id:
+              type: string
+              format: uuid
+    CreateTicketForbiddenCode:
+      type: object
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - ACCESS_DENIED
+              - COMPANY_INACTIVE
+    ValidationCode:
+      type: object
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - VALIDATION_ERROR
+    TicketNotCreatedCode:
+      type: object
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - TICKET_NOT_CREATED
+    InvalidServiceTokenError:
+      allOf:
+      - "$ref": "#/components/schemas/ErrorEnvelope"
+      - "$ref": "#/components/schemas/InvalidServiceTokenCode"
+    AccessDeniedError:
+      allOf:
+      - "$ref": "#/components/schemas/ErrorEnvelope"
+      - "$ref": "#/components/schemas/AccessDeniedCode"
+    RateLimitedError:
+      allOf:
+      - "$ref": "#/components/schemas/ErrorEnvelope"
+      - "$ref": "#/components/schemas/RateLimitedCode"
+    ServiceUnavailableError:
+      allOf:
+      - "$ref": "#/components/schemas/ErrorEnvelope"
+      - "$ref": "#/components/schemas/ServiceUnavailableCode"
+    InvalidServiceTokenCode:
+      type: object
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - INVALID_SERVICE_TOKEN
+    AccessDeniedCode:
+      type: object
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - ACCESS_DENIED
+              - COMPANY_INACTIVE
+    RateLimitedCode:
+      type: object
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - RATE_LIMITED
+    ServiceUnavailableCode:
+      type: object
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - SERVICE_UNAVAILABLE
+  responses:
+    Unauthorized:
+      description: Missing or invalid service token
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/InvalidServiceTokenError"
+    Forbidden:
+      description: Object belongs to another company or access is denied
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/AccessDeniedError"
+    RateLimited:
+      description: Request rate limit exceeded
+      headers:
+        Retry-After:
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/RateLimitedError"
+    Unavailable:
+      description: Service temporarily unavailable
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/ServiceUnavailableError"

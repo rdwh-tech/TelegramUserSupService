@@ -1,0 +1,167 @@
+{
+  "OfferResolved": {
+    "event_id": "00000020-0000-4000-8000-000000000001",
+    "event_type": "dispatch.offer_resolved",
+    "schema_version": 1,
+    "occurred_at": "2026-12-19T10:00:15Z",
+    "company_id": "00000002-0000-4000-8000-000000000001",
+    "correlation_id": "00000008-0000-4000-8000-000000000001",
+    "payload": {
+      "offer_id": "00000006-0000-4000-8000-000000000001",
+      "ticket_id": "00000004-0000-4000-8000-000000000001",
+      "operator_id": "00000003-0000-4000-8000-000000000001",
+      "cycle_number": 1,
+      "level": "l1",
+      "queued_at": "2026-12-19T10:00:00Z",
+      "offered_at": "2026-12-19T10:00:05Z",
+      "resolved_at": "2026-12-19T10:00:15Z",
+      "outcome": "accepted",
+      "reason": "accept"
+    }
+  },
+  "DeskChanged": {
+    "event_id": "00000021-0000-4000-8000-000000000001",
+    "event_type": "dispatch.operator_changed",
+    "schema_version": 1,
+    "occurred_at": "2026-12-19T10:00:15Z",
+    "company_id": "00000002-0000-4000-8000-000000000001",
+    "correlation_id": "00000008-0000-4000-8000-000000000001",
+    "payload": {
+      "operator_id": "00000003-0000-4000-8000-000000000001",
+      "version": 3
+    }
+  },
+  "QueueChanged": {
+    "event_id": "00000022-0000-4000-8000-000000000001",
+    "event_type": "dispatch.queue_changed",
+    "schema_version": 1,
+    "occurred_at": "2026-12-19T10:00:15Z",
+    "company_id": "00000002-0000-4000-8000-000000000001",
+    "correlation_id": "00000008-0000-4000-8000-000000000001",
+    "payload": {
+      "ticket_id": "00000004-0000-4000-8000-000000000001",
+      "level": "l1"
+    }
+  },
+  "ModeChanged": {
+    "event_id": "00000023-0000-4000-8000-000000000001",
+    "event_type": "dispatch.mode_changed",
+    "schema_version": 1,
+    "occurred_at": "2026-12-19T10:00:15Z",
+    "company_id": "00000002-0000-4000-8000-000000000001",
+    "correlation_id": "00000008-0000-4000-8000-000000000001",
+    "payload": {
+      "version": 2
+    }
+  },
+  "BotMessageOperator": {
+    "event_id": "10000000-0000-4000-8000-000000000002",
+    "event_type": "message.operator",
+    "schema_version": 1,
+    "occurred_at": "2026-11-19T10:15:30Z",
+    "company_id": "20000000-0000-4000-8000-000000000001",
+    "correlation_id": "30000000-0000-4000-8000-000000000002",
+    "payload": {
+      "message_id": "50000000-0000-4000-8000-000000000001",
+      "ticket_id": "40000000-0000-4000-8000-000000000001",
+      "ticket_number": 1042,
+      "telegram_chat_id": 123456789,
+      "content": "👋 Привет",
+      "attachments": [
+        {
+          "attachment_id": "60000000-0000-4000-8000-000000000001",
+          "file_type": "document",
+          "file_name": "instruction.pdf",
+          "mime_type": "application/pdf",
+          "file_size_bytes": 1048576,
+          "download_path": "/internal/bot/v1/attachments/60000000-0000-4000-8000-000000000001/file"
+        }
+      ],
+      "created_at": "2026-11-19T10:15:30Z",
+      "entities": [
+        {
+          "type": "bold",
+          "offset": 3,
+          "length": 6
+        }
+      ]
+    }
+  },
+  "BotBroadcastRequested": {
+    "event_id": "10000000-0000-4000-8000-000000000006",
+    "event_type": "broadcast.requested",
+    "schema_version": 1,
+    "occurred_at": "2026-11-19T12:00:00Z",
+    "company_id": "20000000-0000-4000-8000-000000000001",
+    "correlation_id": "30000000-0000-4000-8000-000000000006",
+    "payload": {
+      "campaign_id": "70000000-0000-4000-8000-000000000001",
+      "message_text": "👋 Привет",
+      "total_recipients": 500,
+      "entities": [
+        {
+          "type": "bold",
+          "offset": 3,
+          "length": 6
+        }
+      ]
+    }
+  },
+  "WsDesk": {
+    "type": "dispatch.operator_changed",
+    "payload": {
+      "operatorId": "00000003-0000-4000-8000-000000000001",
+      "version": 3
+    }
+  },
+  "WsQueue": {
+    "type": "dispatch.queue_changed",
+    "payload": {
+      "ticketId": "00000004-0000-4000-8000-000000000001",
+      "level": "l1"
+    }
+  },
+  "WsMode": {
+    "type": "dispatch.mode_changed",
+    "payload": {
+      "version": 2
+    }
+  },
+  "WsChat": {
+    "type": "chat.message_received",
+    "payload": {
+      "ticketId": "00000004-0000-4000-8000-000000000001",
+      "message": {
+        "id": "00000005-0000-4000-8000-000000000001",
+        "ticketId": "00000004-0000-4000-8000-000000000001",
+        "senderType": "operator",
+        "text": "👋 Привет",
+        "entities": [
+          {
+            "type": "bold",
+            "offset": 3,
+            "length": 6
+          }
+        ],
+        "isDelivered": false,
+        "createdAt": "2026-12-19T10:00:20Z"
+      }
+    }
+  },
+  "BotTicketStatusChanged": {
+    "event_id": "10000000-0000-4000-8000-000000000005",
+    "event_type": "ticket.status_changed",
+    "schema_version": 1,
+    "occurred_at": "2026-11-19T10:20:00Z",
+    "company_id": "20000000-0000-4000-8000-000000000001",
+    "correlation_id": "30000000-0000-4000-8000-000000000005",
+    "payload": {
+      "ticket_id": "40000000-0000-4000-8000-000000000001",
+      "ticket_number": 1042,
+      "telegram_chat_id": 123456789,
+      "old_status": "in_progress",
+      "new_status": "in_progress",
+      "trigger_type": "system_reassign"
+    }
+  }
+}
