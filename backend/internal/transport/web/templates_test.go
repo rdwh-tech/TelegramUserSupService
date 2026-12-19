@@ -26,6 +26,15 @@ func (templateStub) Replace(_ context.Context, _ auth.Principal, t companies.Tem
 	}
 	return t, nil
 }
+func (templateStub) List(_ context.Context, _ auth.Principal, q, category string, archived bool) ([]companies.Template, error) {
+	return []companies.Template{{Title: q, Category: category, Archived: archived}}, nil
+}
+func (templateStub) Render(_ context.Context, _ auth.Principal, ticket, id uuid.UUID, version int) (companies.Draft, error) {
+	if ticket == uuid.Nil || id == uuid.Nil || version != 3 {
+		return companies.Draft{}, companies.ErrVersion
+	}
+	return companies.Draft{Source: "Hi", Version: version, Missing: []string{}}, nil
+}
 func TestTemplateHTTP(t *testing.T) {
 	id := uuid.New()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -38,6 +47,10 @@ func TestTemplateHTTP(t *testing.T) {
 		status             int
 		want               string
 	}{
+		{"GET", path + "?q=Test&category=FAQ&archived=true", "", 200, `"archived":true`},
+		{"GET", path + "?archived=no", "", 422, "VALIDATION"},
+		{"POST", "/api/tickets/" + id.String() + "/reply-templates/" + uuid.NewString() + "/render", `{"version":3}`, 200, `"missing":[]`},
+		{"PUT", path + "/" + id.String(), `{"version":1}`, 422, "VALIDATION"},
 		{"POST", "/api/format/preview", `{"source":"👋 **Hi**","target":"message"}`, 200, `"offset":3`},
 		{"POST", "/api/format/preview", `{"source":"[x](javascript:x)","target":"faq"}`, 422, "UNSAFE_LINK"},
 		{"POST", path, `{"title":"Test","category":"A","source":"ok"}`, 201, `"title":"Test"`},

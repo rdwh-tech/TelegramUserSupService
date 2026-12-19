@@ -51,6 +51,39 @@ func TestTemplateLifecycle(t *testing.T) {
 	if _, e = svc.Replace(ctx, p, saved); !errors.Is(e, ErrVersion) {
 		t.Fatal(e)
 	}
+	active, err := svc.Create(ctx, p, uuid.New(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := updated
+	restore.Archived = false
+	if _, err := svc.Replace(ctx, p, restore); !errors.Is(err, ErrTaken) {
+		t.Fatalf("restore over active title: %v", err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, text := range []string{"First", "Second"} {
+		change := active
+		change.Source = text
+		go func(actor auth.Principal) {
+			<-start
+			_, err := svc.Replace(ctx, actor, change)
+			results <- err
+		}(p)
+	}
+	close(start)
+	a, b := <-results, <-results
+	if !(a == nil && errors.Is(b, ErrVersion) || b == nil && errors.Is(a, ErrVersion)) {
+		t.Fatalf("expected one winner: %v, %v", a, b)
+	}
+	list, e = svc.List(ctx, p, "", "", false)
+	if e != nil || len(list) != 1 || list[0].Version != 2 {
+		t.Fatal(list, e)
+	}
+	restore.Title = "Restored"
+	if restored, err := svc.Replace(ctx, p, restore); err != nil || restored.Archived || restored.Version != 3 {
+		t.Fatal(restored, err)
+	}
 	p.User.CompanyID = &other
 	list, e = svc.List(ctx, p, "", "", true)
 	if e != nil || len(list) != 0 {
