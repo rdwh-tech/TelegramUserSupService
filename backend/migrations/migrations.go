@@ -37,6 +37,9 @@ var broadcastRecipientsSQL string
 //go:embed 0010_rich_text.sql
 var richTextSQL string
 
+//go:embed 0011_dispatch.sql
+var dispatchSQL string
+
 const (
 	baselineVersion = 1
 )
@@ -79,6 +82,7 @@ func Apply(db *gorm.DB) error {
 			{8, "realtime_invitations", realtimeInvitationsSQL},
 			{9, "broadcast_recipients", broadcastRecipientsSQL},
 			{10, "rich_text", richTextSQL},
+			{11, "dispatch", dispatchSQL},
 		}
 		for _, step := range steps {
 			var applied bool

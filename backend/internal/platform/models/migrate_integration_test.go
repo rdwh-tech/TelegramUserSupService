@@ -127,8 +127,8 @@ func TestBaselineMigrationRerun(t *testing.T) {
 	if err := db.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'").Scan(&tableCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if tableCount != 28 {
-		t.Fatalf("got %d migrated tables, want 28", tableCount)
+	if tableCount != 30 {
+		t.Fatalf("got %d migrated tables, want 30", tableCount)
 	}
 	var markerCount int64
 	if err := db.Raw("SELECT count(*) FROM companies WHERE name = ?", marker).Scan(&markerCount).Error; err != nil {
@@ -250,7 +250,7 @@ func TestAPIOneSchemaUpgradesWithoutLosingData(t *testing.T) {
 	if err := db.Raw(`SELECT version FROM schema_migrations ORDER BY version`).Scan(&versions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(versions) != "[1 2 3 4 5 6 7 8 9 10]" {
+	if fmt.Sprint(versions) != "[1 2 3 4 5 6 7 8 9 10 11]" {
 		t.Fatalf("migration versions=%v", versions)
 	}
 	var authAttemptsTable bool
@@ -312,5 +312,31 @@ func TestRichTextUpgrade(t *testing.T) {
 	var ok bool
 	if err := db.Raw(`SELECT content='**plain**' AND entities='[]' AND NOT has_table_privilege('analytics_svc','reply_templates','SELECT') FROM ticket_messages WHERE ticket_id=?`, f.ticketID).Scan(&ok).Error; err != nil || !ok {
 		t.Fatalf("legacy message or permissions: %v", err)
+	}
+}
+
+func TestDispatchBackfillAndAssignmentIdentity(t *testing.T) {
+	db := migrationTestDatabase(t)
+	createAPIOneSchema(t, db)
+	f := seedLegacyTicket(t, db)
+	if err := MigrateUp(db); err != nil {
+		t.Fatal(err)
+	}
+	var first string
+	if err := db.Raw("SELECT assignment_id FROM tickets WHERE id=? AND queued_at IS NULL", f.ticketID).Scan(&first).Error; err != nil || first == "" {
+		t.Fatal(first, err)
+	}
+	for _, step := range []struct{ set, check string }{
+		{"status='in_progress'", "assignment_id=? AND queued_at IS NULL"},
+		{"status='new',assigned_operator_id=NULL", "assignment_id IS NULL AND queued_at IS NOT NULL AND ?::uuid IS NOT NULL"},
+		{"status='in_progress',assigned_operator_id='" + f.operatorID.String() + "'", "assignment_id<>? AND queued_at IS NULL"},
+	} {
+		if err := db.Exec("UPDATE tickets SET "+step.set+" WHERE id=?", f.ticketID).Error; err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		if err := db.Raw("SELECT "+step.check+" FROM tickets WHERE id=?", first, f.ticketID).Scan(&ok).Error; err != nil || !ok {
+			t.Fatal(step, err)
+		}
 	}
 }
