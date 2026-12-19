@@ -1,3 +1,4 @@
+import { templateHandlers } from "./handlers/templates";
 import { broadcastHandlers } from "./handlers/broadcasts";
 // app/mocks/handlers.ts
 import { authHandlers } from "./handlers/auth";
@@ -7,6 +8,7 @@ import { analyticsHandlers } from "./handlers/analytics";
 
 export const handlers = [
   ...authHandlers,
+  ...templateHandlers,
   ...ticketsHandlers,
   ...settingsHandlers,
   ...analyticsHandlers,
