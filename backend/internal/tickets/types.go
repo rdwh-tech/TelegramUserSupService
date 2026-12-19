@@ -93,6 +93,8 @@ type BotAuth struct {
 }
 
 type ClientInput struct {
+	FirstName      *string
+	FirstNameSet   bool
 	TelegramUserID int64
 	TelegramChatID int64
 	Username       *string

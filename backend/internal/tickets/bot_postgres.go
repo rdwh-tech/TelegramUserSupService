@@ -63,11 +63,11 @@ func (r *PostgresRepository) UpsertClient(ctx context.Context, companyID uuid.UU
 		CreatedAt      time.Time
 		Created        bool
 	}
-	err := r.db.WithContext(ctx).Raw(`INSERT INTO clients(company_id, telegram_user_id, telegram_chat_id, username, full_name)
-		VALUES (?, ?, ?, ?, ?) ON CONFLICT (company_id, telegram_user_id)
-		DO UPDATE SET telegram_chat_id = EXCLUDED.telegram_chat_id, username = EXCLUDED.username, full_name = EXCLUDED.full_name
+	err := r.db.WithContext(ctx).Raw(`INSERT INTO clients(company_id, telegram_user_id, telegram_chat_id, username, full_name, first_name)
+ VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (company_id, telegram_user_id)
+		DO UPDATE SET telegram_chat_id = EXCLUDED.telegram_chat_id, username = EXCLUDED.username, full_name = EXCLUDED.full_name, first_name=CASE WHEN ? THEN EXCLUDED.first_name ELSE clients.first_name END
 		RETURNING id, company_id, telegram_user_id, telegram_chat_id, username, full_name, created_at, (xmax = 0) AS created`,
-		companyID, in.TelegramUserID, in.TelegramChatID, in.Username, in.FullName).Scan(&row).Error
+		companyID, in.TelegramUserID, in.TelegramChatID, in.Username, in.FullName, in.FirstName, in.FirstNameSet).Scan(&row).Error
 	if err != nil {
 		return Client{}, false, r.failure(ctx, "upsert bot client", err)
 	}

@@ -335,6 +335,32 @@ components:
       description: Service temporarily unavailable
       content: { application/json: { schema: { $ref: '#/components/schemas/ServiceUnavailableError' } } }
   schemas:
+    Entity:
+      type: object
+      required:
+      - type
+      - offset
+      - length
+      properties:
+        type:
+          type: string
+          enum:
+          - bold
+          - italic
+          - strikethrough
+          - code
+          - pre
+          - text_link
+        offset:
+          type: integer
+          minimum: 0
+        length:
+          type: integer
+          minimum: 1
+        url:
+          type: string
+          pattern: "^https?://"
+          maxLength: 2048
     UUID: { type: string, format: uuid }
     Timestamp: { type: string, format: date-time }
     TicketStatus: { type: string, enum: [new, in_progress, waiting_client, closed] }
@@ -343,6 +369,7 @@ components:
       type: object
       required: [company_id, company_name, is_company_active, welcome_message, attachment_limits, updated_at]
       properties:
+        welcome_entities: { type: array, items: { $ref: '#/components/schemas/Entity' } }
         company_id: { $ref: '#/components/schemas/UUID' }
         company_name: { type: string }
         is_company_active: { type: boolean }
@@ -366,6 +393,7 @@ components:
       type: object
       required: [id, question, answer, sort_order]
       properties:
+        entities: { type: array, items: { $ref: '#/components/schemas/Entity' } }
         id: { $ref: '#/components/schemas/UUID' }
         question: { type: string }
         answer: { type: string }
@@ -375,6 +403,7 @@ components:
       type: object
       required: [telegram_chat_id, full_name]
       properties:
+        first_name: { type: string, nullable: true, minLength: 1, maxLength: 255 }
         telegram_chat_id: { type: integer, format: int64 }
         username: { type: string, nullable: true }
         full_name: { type: string }
