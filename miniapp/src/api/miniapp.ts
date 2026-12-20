@@ -27,6 +27,10 @@ function queryString(query: object): string {
   return params.size ? `?${params}` : "";
 }
 
+function validateLimit(limit: number | undefined) {
+  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) throw new ApiError("INVALID_PAGINATION", 422);
+}
+
 export function createMiniappApi(transport: Transport): MiniappApi {
   const ticketPath = (ticketId: string) => `/tickets/${encodeURIComponent(ticketId)}`;
   async function json<T>(request: Parameters<Transport["request"]>[0]): Promise<T> {
@@ -44,10 +48,19 @@ export function createMiniappApi(transport: Transport): MiniappApi {
     exchangeInitData: (companyId, initData, options) => json({ ...options, path: "/session", method: "POST", anonymous: true, body: { companyId, initData } }),
     miniHome: (options) => json({ ...options, path: "/home" }),
     miniFAQ: (options) => json({ ...options, path: "/faq" }),
-    miniNews: (query = {}, options) => json({ ...options, path: `/announcements${queryString(query)}` }),
+    async miniNews(query = {}, options) {
+      validateLimit(query.limit);
+      return json({ ...options, path: `/announcements${queryString(query)}` });
+    },
     miniCreate: (options) => json({ ...options, path: "/tickets", method: "POST" }),
     miniTicket: (id, options) => json({ ...options, path: ticketPath(id) }),
-    miniMessages: (id, query = {}, options) => json({ ...options, path: `${ticketPath(id)}/messages${queryString(query)}` }),
+    async miniMessages(id, query = {}, options) {
+      validateLimit(query.limit);
+      const { before, after } = query;
+      if ((before !== undefined && (!Number.isSafeInteger(before) || before < 1 || after !== undefined)) ||
+          (after !== undefined && (!Number.isSafeInteger(after) || after < 0))) throw new ApiError("INVALID_PAGINATION", 422);
+      return json({ ...options, path: `${ticketPath(id)}/messages${queryString(query)}` });
+    },
     miniSend(id, message, options) {
       let body: object | FormData = { cycle: message.cycle, text: message.text };
       if (message.files) {

@@ -34,3 +34,12 @@ describe("Chat history", () => {
     expect(applyHistoryPage(filled, page([]), { before: 7 }).before).toBe(7);
   });
 });
+
+it("merges local messages without mutating the previous history or advancing either boundary", () => {
+  const initial = applyHistoryPage(emptyHistory, page([3, 5], true), {});
+  const local = mergeHistory(initial, [message(7), { ...message(5), text: "Updated" }]);
+  expect(local).toMatchObject({ before: 3, after: 5, hasOlder: true });
+  expect(local.items.map(item => item.seq)).toEqual([3, 5, 7]);
+  expect(local.items[1].text).toBe("Updated");
+  expect(initial.items[1].text).toBe("Message 5");
+});

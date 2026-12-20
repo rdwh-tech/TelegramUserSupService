@@ -138,3 +138,21 @@ describe("Other S3 operations", () => {
     ]);
   });
 });
+
+it("checks message and announcement pagination boundaries before sending requests", async () => {
+  const { api, fetcher } = setup();
+  await api.miniMessages(uuid, { before: 1, limit: 1 });
+  await api.miniMessages(uuid, { after: 0, limit: 100 });
+  await api.miniNews({ limit: 100 });
+  expect(fetcher.mock.calls.map(call => call[0])).toEqual([
+    `/api/miniapp/v1/tickets/${uuid}/messages?before=1&limit=1`,
+    `/api/miniapp/v1/tickets/${uuid}/messages?after=0&limit=100`,
+    "/api/miniapp/v1/announcements?limit=100",
+  ]);
+  await expect(api.miniMessages(uuid, { before: 0 })).rejects.toMatchObject({ code: "INVALID_PAGINATION" });
+  await expect(api.miniMessages(uuid, { after: -1 })).rejects.toMatchObject({ code: "INVALID_PAGINATION" });
+  await expect(api.miniMessages(uuid, { before: 2, after: 0 } as never)).rejects.toMatchObject({ code: "INVALID_PAGINATION" });
+  await expect(api.miniMessages(uuid, { limit: 101 })).rejects.toMatchObject({ code: "INVALID_PAGINATION" });
+  await expect(api.miniNews({ limit: 0 })).rejects.toMatchObject({ code: "INVALID_PAGINATION" });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});

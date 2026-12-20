@@ -6,12 +6,12 @@ import type { ClientTicket, HomeResponse } from "../src/api/types";
 
 const companyId = "a0b1c2d3-0123-4567-89ab-cdef01234567";
 const ticketId = "00000004-0000-4000-8000-000000000001";
-const { miniHome, miniFAQ, miniNews, miniCreate, miniTicket } = vi.hoisted(() => ({ miniHome: vi.fn(), miniFAQ: vi.fn(), miniNews: vi.fn(), miniCreate: vi.fn(), miniTicket: vi.fn() }));
+const { miniHome, miniFAQ, miniNews, miniCreate, miniTicket, miniMessages } = vi.hoisted(() => ({ miniHome: vi.fn(), miniFAQ: vi.fn(), miniNews: vi.fn(), miniCreate: vi.fn(), miniTicket: vi.fn(), miniMessages: vi.fn() }));
 vi.mock("../src/app/client", () => {
   const snapshot = { status: "ready" };
   return {
     examplesEnabled: false,
-    miniappApi: { miniHome, miniFAQ, miniNews, miniCreate, miniTicket },
+    miniappApi: { miniHome, miniFAQ, miniNews, miniCreate, miniTicket, miniMessages },
     session: { getSnapshot: () => snapshot, subscribe: () => () => {}, start: vi.fn(), getAccessToken: () => "test-token", clear: vi.fn() },
   };
 });
@@ -24,6 +24,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", `/mini/${companyId}`);
   miniHome.mockResolvedValue(home);
   miniTicket.mockResolvedValue(ticket);
+  miniMessages.mockImplementation(async (id) => ({ ticket: await miniTicket(id), items: [], hasOlder: false, hasNewer: false }));
   miniCreate.mockResolvedValue({ ...ticket, status: "new", assigned: false });
   miniFAQ.mockResolvedValue([{ id: "1", question: "Вопрос", answer: { text: "Ответ", entities: [] } }]);
   miniNews.mockResolvedValue({ items: [], nextCursor: null });

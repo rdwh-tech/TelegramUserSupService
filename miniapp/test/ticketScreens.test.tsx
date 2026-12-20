@@ -16,9 +16,10 @@ const home: HomeResponse = { companyName: "Компания", welcome: { text: "
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 function setupTicket(result: ClientTicket = ticket) {
-  const api = { miniHome: vi.fn<MiniappApi["miniHome"]>(async () => home), miniTicket: vi.fn<MiniappApi["miniTicket"]>(async () => result) };
+  const api = { miniHome: vi.fn<MiniappApi["miniHome"]>(async () => home), miniTicket: vi.fn<MiniappApi["miniTicket"]>(async () => result), miniMessages: vi.fn<MiniappApi["miniMessages"]>(async () => ({ ticket: result, items: [], hasOlder: false, hasNewer: false })) };
   const onBack = vi.fn();
-  const view = render(<TicketScreen api={api} ticketId={ticket.id} onBack={onBack} />);
+  const checkSession = () => true;
+  const view = render(<TicketScreen api={api} ticketId={ticket.id} onBack={onBack} checkSession={checkSession} />);
   return { api, onBack, view };
 }
 
@@ -42,7 +43,7 @@ describe("Ticket screen", () => {
     const assigned = { ...ticket, status: "in_progress", level: "l2", assigned: true } as const;
     const { api } = setupTicket(assigned);
     await screen.findByText("Старший специалист подключён");
-    api.miniTicket.mockResolvedValue({ ...assigned, assigned: false });
+    api.miniMessages.mockResolvedValue({ ticket: { ...assigned, assigned: false }, items: [], hasOlder: false, hasNewer: false });
     act(() => window.dispatchEvent(new Event("focus")));
     expect(await screen.findByText("Ожидаем старшего специалиста")).toBeTruthy();
   });
@@ -53,26 +54,26 @@ describe("Ticket screen", () => {
     try {
       const { api, view } = setupTicket();
       await act(async () => { await Promise.resolve(); });
-      expect(api.miniTicket).toHaveBeenCalledOnce();
+      expect(api.miniMessages).toHaveBeenCalledOnce();
       await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
-      expect(api.miniTicket).toHaveBeenCalledTimes(2);
+      expect(api.miniMessages).toHaveBeenCalledTimes(2);
       hidden.mockReturnValue(true);
       act(() => document.dispatchEvent(new Event("visibilitychange")));
       await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
-      expect(api.miniTicket).toHaveBeenCalledTimes(2);
+      expect(api.miniMessages).toHaveBeenCalledTimes(2);
       hidden.mockReturnValue(false);
       await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-      expect(api.miniTicket).toHaveBeenCalledTimes(3);
+      expect(api.miniMessages).toHaveBeenCalledTimes(3);
       view.unmount();
       await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
-      expect(api.miniTicket).toHaveBeenCalledTimes(3);
+      expect(api.miniMessages).toHaveBeenCalledTimes(3);
     } finally { hidden.mockRestore(); }
   });
 
   it("returns home without displaying previously loaded data after access is denied", async () => {
     const { api, onBack } = setupTicket();
     await screen.findByText("Ожидаем оператора, можно дополнить обращение");
-    api.miniTicket.mockRejectedValue(new ApiError("NOT_FOUND", 404));
+    api.miniMessages.mockRejectedValue(new ApiError("NOT_FOUND", 404));
     act(() => window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(onBack).toHaveBeenCalledOnce());
     expect(screen.queryByText("Ожидаем оператора, можно дополнить обращение")).toBeNull();
