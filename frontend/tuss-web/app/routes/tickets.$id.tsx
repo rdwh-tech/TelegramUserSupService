@@ -111,6 +111,20 @@ export default function TicketDetailsRoute() {
 
   const { service } = useWebSocket();
   useEffect(() => {
+    if (!id) return;
+    let current = true;
+    const stop = service.on("ticket.status_changed", async ({payload}) => {
+      if (payload.ticketId !== id) return;
+      try {
+        const updated = await ticketsApi.getTicketById(id);
+        if (current) setTicket(updated);
+      } catch {
+        if (current) setReload(n => n + 1);
+      }
+    });
+    return () => { current = false; stop(); };
+  }, [id, service]);
+  useEffect(() => {
     const incoming = service.on("chat.message_received", ({ payload }) => {
       if (payload.ticketId !== id) return;
       const message = payload.message;
