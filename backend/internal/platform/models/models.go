@@ -316,6 +316,7 @@ type TicketStatusHistory struct {
 func (TicketStatusHistory) TableName() string { return "ticket_status_history" }
 
 type TicketMessage struct {
+	DialogSeq         int64             `gorm:"->;-:migration"`
 	Entities          datatypes.JSON    `gorm:"-:migration;default:'[]'"`
 	ID                uuid.UUID         `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
 	TicketID          uuid.UUID         `gorm:"type:uuid;not null;index"`

@@ -278,6 +278,8 @@ func MigrateDown(db *gorm.DB) error {
 	}
 
 	dropSQL := []string{
+		`DROP FUNCTION IF EXISTS assign_dialog_seq() CASCADE`,
+		`DROP TABLE IF EXISTS miniapp_sessions CASCADE`,
 		`DROP FUNCTION IF EXISTS dispatch_ticket_state() CASCADE`,
 		`DROP TABLE IF EXISTS ticket_offers CASCADE`,
 		`DROP TABLE IF EXISTS operator_presence CASCADE`,

@@ -40,6 +40,9 @@ var richTextSQL string
 //go:embed 0011_dispatch.sql
 var dispatchSQL string
 
+//go:embed 0012_miniapp.sql
+var miniSQL string
+
 const (
 	baselineVersion = 1
 )
@@ -83,6 +86,7 @@ func Apply(db *gorm.DB) error {
 			{9, "broadcast_recipients", broadcastRecipientsSQL},
 			{10, "rich_text", richTextSQL},
 			{11, "dispatch", dispatchSQL},
+			{12, "miniapp", miniSQL},
 		}
 		for _, step := range steps {
 			var applied bool
