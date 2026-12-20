@@ -117,6 +117,25 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
             handler=self.handler,
         )
 
+    async def test_post_mvp_formatted_event_examples(self):
+        examples = json.loads((Path(__file__).parent / "fixtures" / "post_mvp_formatted_events.json").read_text(encoding="utf-8"))
+        operator = FakeMessage(json.dumps(examples["BotMessageOperator"]).encode())
+        self.assertEqual(await self.consumer.process(self.channel, operator), "message.operator")
+        operator.ack.assert_awaited_once()
+        expected = [{"type": "bold", "offset": 3, "length": 6}]
+        self.assertEqual(self.bot.send_document.await_args.kwargs["caption"], "👋 Привет")
+        self.assertEqual(self.bot.send_document.await_args.kwargs["caption_entities"], expected)
+        self.api.get_broadcast_recipients.return_value = {"items": [
+            {"client_id": str(uuid4()), "telegram_chat_id": CHAT_ID}
+        ], "next_cursor": None}
+        broadcast = examples["BotBroadcastRequested"]
+        broadcast["payload"]["total_recipients"] = 1
+        message = FakeMessage(json.dumps(broadcast).encode())
+        with patch("bot.services.broadcast_delivery.asyncio.sleep", new_callable=AsyncMock):
+            self.assertEqual(await self.consumer.process(self.channel, message), "broadcast.requested")
+        message.ack.assert_awaited_once()
+        self.bot.send_message.assert_awaited_once_with(CHAT_ID, "👋 Привет", parse_mode=None, entities=expected)
+
     @staticmethod
     def fixture(name):
         return (CONTRACTS / name).read_bytes()
@@ -271,7 +290,7 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot.send_message.await_count, 500)
         self.assertEqual(
             self.bot.send_message.await_args_list[0],
-            call(10_000, "Завтра сервис будет недоступен с 02:00 до 04:00"),
+            call(10_000, "Завтра сервис будет недоступен с 02:00 до 04:00", parse_mode=None, entities=[]),
         )
         self.api.report_broadcast_progress.assert_awaited_once_with(
             CAMPAIGN_ID, sent=500, failed=0, finished=True,

@@ -14,6 +14,7 @@ class CommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             id=123,
             username="test_user",
             full_name="Test User",
+            first_name="Test",
         )
 
         self.message = SimpleNamespace(
@@ -30,8 +31,8 @@ class CommandHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         self.api = SimpleNamespace(
             register_client=AsyncMock(),
-            get_welcome_message=AsyncMock(
-                return_value="Приветствие компании"
+            get_welcome_content=AsyncMock(
+                return_value=("Приветствие компании", [])
             ),
             get_client_context=AsyncMock(
                 return_value={
@@ -51,6 +52,7 @@ class CommandHandlerTests(unittest.IsolatedAsyncioTestCase):
             telegram_chat_id=456,
             username="test_user",
             full_name="Test User",
+            first_name="Test",
         )
 
         self.state.clear.assert_awaited_once()
@@ -73,7 +75,7 @@ class CommandHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_start_fallback_welcome(self):
-        self.api.get_welcome_message.return_value = ""
+        self.api.get_welcome_content.return_value = ("", [])
 
         await handle_start(
             self.message, self.state, self.api
@@ -126,7 +128,7 @@ class CommandHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.message.answer.assert_awaited_once_with(
             texts.TICKET_ALREADY_ACTIVE
         )
-        self.api.get_welcome_message.assert_not_awaited()
+        self.api.get_welcome_content.assert_not_awaited()
 
     async def test_start_restores_pending_rating(self):
         self.api.get_client_context.return_value = {
