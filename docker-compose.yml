@@ -173,6 +173,7 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
       MQ_ENABLED: "true"
+      MINIAPP_BASE_URL: ${MINIAPP_BASE_URL:-}
     depends_on:
       api:
         condition: service_healthy
