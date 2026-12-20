@@ -21,6 +21,8 @@ const news: Announcement[] = [
 
 // Only used when local examples were explicitly enabled in the dev server.
 const exampleScenario = import.meta.env.VITE_MINIAPP_EXAMPLE_SCENARIO;
+let active = exampleScenario === "empty" || exampleScenario === "no-ticket" ? null : ticket;
+const creations = new Map<string, ClientTicket>();
 
 export const exampleFetch: typeof fetch = async (input, init) => {
   init?.signal?.throwIfAborted();
@@ -36,8 +38,8 @@ export const exampleFetch: typeof fetch = async (input, init) => {
   }
   if (path === "/home") {
     return Response.json(exampleScenario === "empty"
-      ? { ...home, active: null, lastClosed: null, pendingRatingId: null }
-      : exampleScenario === "no-ticket" ? { ...home, active: null } : home);
+      ? { ...home, active, lastClosed: null, pendingRatingId: null }
+      : { ...home, active });
   }
   if (path === "/faq") return Response.json(exampleScenario === "empty" ? [] : [{ id: "00000007-0000-4000-8000-000000000001", question: "Как связаться с поддержкой?", answer: { text: "Откройте активное обращение или создайте новое.", entities: [] } }]);
   if (path === "/announcements") {
@@ -46,8 +48,21 @@ export const exampleFetch: typeof fetch = async (input, init) => {
       ? { items: [news[1]], nextCursor: null }
       : { items: [news[0]], nextCursor: newsCursor });
   }
-  if (path === "/tickets" && method === "POST") return Response.json({ ...ticket, status: "new", assigned: false }, { status: 201 });
-  if (/^\/tickets\/[^/]+$/.test(path)) return Response.json({ ...ticket, id: path.split("/")[2] });
+  if (path === "/tickets" && method === "POST") {
+    const headers = new Headers(init?.headers);
+    const key = headers.get("Idempotency-Key")!;
+    const previous = creations.get(key);
+    if (previous) return Response.json(previous, { status: 201 });
+    if (active) return Response.json({ error: { code: "CLIENT_ACTIVE_TICKET_EXISTS", message: "Active ticket exists", details: null, request_id: headers.get("X-Request-Id") } }, { status: 409 });
+    active = { ...ticket, id: crypto.randomUUID(), status: "new", assigned: false, createdAt: new Date().toISOString() };
+    creations.set(key, active);
+    return Response.json(active, { status: 201 });
+  }
+  if (/^\/tickets\/[^/]+$/.test(path)) {
+    const id = path.split("/")[2].toLowerCase();
+    if (active?.id === id) return Response.json(active);
+    if (exampleScenario !== "empty" && closed.id === id) return Response.json(closed);
+  }
   if (path.endsWith("/messages")) {
     const id = path.split("/")[2];
     if (method === "GET") return Response.json({ ticket: { ...ticket, id }, items: [{ ...message, ticketId: id }], hasOlder: false, hasNewer: false });

@@ -4,11 +4,12 @@ import { parseLaunchRoute } from "./launchRoute";
 import { buildM3Theme } from "../theme/m3Theme";
 import { useTelegramWebApp } from "../telegram/useTelegramWebApp";
 import { EmptyState, ErrorState, LoadingState } from "../ui/ScreenState";
-import { M3Button } from "../ui/M3Button";
 import { examplesEnabled, miniappApi, session } from "./client";
 import { HomeScreen } from "../features/home/HomeScreen";
 import { FaqScreen } from "../features/help/FaqScreen";
 import { NewsScreen } from "../features/help/NewsScreen";
+import { TicketScreen } from "../features/tickets/TicketScreen";
+import { CreateTicketScreen } from "../features/tickets/CreateTicketScreen";
 
 type Screen = "home" | "help" | "news" | "create";
 
@@ -106,19 +107,13 @@ export function App() {
           ) : sessionState.status !== "ready" ? (
             <LoadingState title="Подключаемся к поддержке…" />
           ) : route.ticketId ? (
-            <>
-              <EmptyState title="Обращение" description="Данные обращения пока недоступны." icon="chat" />
-              <M3Button fullWidth variant="outlined" onClick={openHome}>На главную</M3Button>
-            </>
+            <TicketScreen key={route.ticketId} api={miniappApi} ticketId={route.ticketId} onBack={openHome} />
           ) : screen === "help" ? (
             <FaqScreen api={miniappApi} onBack={openHome} />
           ) : screen === "news" ? (
             <NewsScreen api={miniappApi} onBack={openHome} />
           ) : screen === "create" ? (
-            <>
-              <EmptyState title="Новое обращение" description="Создание обращений будет доступно после подключения этого раздела." icon="chat" />
-              <M3Button fullWidth variant="outlined" onClick={openHome}>На главную</M3Button>
-            </>
+            <CreateTicketScreen api={miniappApi} onOpenTicket={openTicket} onBack={openHome} />
           ) : (
             <HomeScreen api={miniappApi} onOpenTicket={openTicket} onOpenHelp={() => setScreen("help")} onOpenNews={() => setScreen("news")} onCreate={() => setScreen("create")} />
           )}

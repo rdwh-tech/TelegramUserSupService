@@ -102,7 +102,7 @@ export function createTransport(session: TransportSession, fetcher: typeof fetch
       if (!response.ok) {
         const error = await readApiError(response, requestId);
         signal.throwIfAborted();
-        if (!request.anonymous && (response.status === 401 || error.code === "BOT_UNAVAILABLE")) {
+        if (!request.anonymous && (response.status === 401 || error.code === "BOT_UNAVAILABLE" || error.code === "BOT_START_REQUIRED")) {
           session.clear(response.status === 401 && error.code === "HTTP_401" ? "UNAUTHORIZED" : error.code);
         }
         throw error;

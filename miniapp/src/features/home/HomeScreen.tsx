@@ -6,6 +6,7 @@ import { ApiError, recoveryDelay } from "../../api/errors";
 import { M3Button } from "../../ui/M3Button";
 import { M3Icon } from "../../ui/M3Icon";
 import { RichText } from "../../ui/RichText";
+import { getTicketStatus } from "../tickets/status";
 import { ErrorState, LoadingState } from "../../ui/ScreenState";
 
 export interface HomeScreenProps {
@@ -40,6 +41,7 @@ function ActiveCard({ ticket, onOpen }: { ticket: ClientTicket; onOpen(): void }
           <Box sx={{ minWidth: 0 }}>
             <Typography variant="subtitle2" sx={{ fontWeight: 600, color: (theme) => theme.palette.mode === "dark" ? "warning.main" : "#7A4E00" }}>Активное обращение</Typography>
             <Typography variant="body2" sx={{ mt: 0.25, color: (theme) => theme.palette.mode === "dark" ? "text.secondary" : "#523600" }}>Обращение <strong>#{ticket.ticketNumber}</strong></Typography>
+            <Typography variant="body2" color="text.secondary">{getTicketStatus(ticket).label}</Typography>
           </Box>
         </Stack>
         <M3Button fullWidth variant="contained" onClick={onOpen} startIcon={<M3Icon name="chat" size={18} />} sx={{
