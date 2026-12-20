@@ -16,6 +16,7 @@ class CsatHandlerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.message = Mock(spec=Message)
         self.message.edit_text = AsyncMock()
+        self.message.edit_reply_markup = AsyncMock()
 
         self.callback = NS(
             data="csat:closed-123:5",
@@ -25,6 +26,7 @@ class CsatHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.state = NS(
+            get_data=AsyncMock(return_value={}),
             clear=AsyncMock(),
             update_data=AsyncMock(),
             set_state=AsyncMock(),
@@ -81,7 +83,8 @@ class CsatHandlerTests(unittest.IsolatedAsyncioTestCase):
             texts.CSAT_ALREADY_RATED,
             show_alert=True,
         )
-        self.state.clear.assert_not_awaited()
+        self.state.clear.assert_awaited_once()
+        self.message.edit_reply_markup.assert_awaited_once_with(reply_markup=None)
         self.message.edit_text.assert_not_awaited()
 
     async def test_no_pending_rating(self):
@@ -92,7 +95,8 @@ class CsatHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.api.submit_rating.assert_not_awaited()
-        self.state.clear.assert_not_awaited()
+        self.state.clear.assert_awaited_once()
+        self.message.edit_reply_markup.assert_awaited_once_with(reply_markup=None)
 
     async def test_wrong_ticket_id(self):
         self.callback.data = "csat:other-ticket:5"
