@@ -1,3 +1,4 @@
+import type {Format} from "~/components/shared/RichText";
 import { useWebSocket } from "~/context/WebSocketContext";
 // app/routes/tickets.$id.tsx
 import React, { useState, useEffect } from "react";
@@ -129,7 +130,7 @@ export default function TicketDetailsRoute() {
       : prev.map(m => m.id === temporaryId ? saved : m));
   }
 
-  const handleSendMessage = async (text: string, files: File[]) => {
+  const handleSendMessage = async (text: string, files: File[], format?: Format) => {
     if (!id) return;
     setIsSending(true);
 
@@ -139,7 +140,7 @@ export default function TicketDetailsRoute() {
       ticketId: id,
       senderType: "operator",
       senderName: user?.fullName || "Служба поддержки",
-      text,
+      text, format,
       isDelivered: false,
       deliveryStatus: "sending",
       createdAt: new Date().toISOString(),
@@ -150,7 +151,7 @@ export default function TicketDetailsRoute() {
     try {
       const savedMessage = await ticketsApi.sendMessage({
         ticketId: id,
-        text,
+        text, format,
         attachments: files.length > 0 ? files : undefined,
       });
 
@@ -178,7 +179,7 @@ export default function TicketDetailsRoute() {
     try {
       const saved = await ticketsApi.sendMessage({
         ticketId: id,
-        text: targetMsg.text,
+        text: targetMsg.text, format:targetMsg.format,
       });
       confirmMessage(failedMessageId, saved);
     } catch (err) {
@@ -373,7 +374,7 @@ export default function TicketDetailsRoute() {
               />
 
               {/* Форма набора сообщения и вложений */}
-              <MessageComposer
+              <MessageComposer key={id} ticketId={id}
                 onSendMessage={handleSendMessage}
                 disabled={isReadOnly}
                 isSending={isSending}

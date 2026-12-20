@@ -1,3 +1,4 @@
+import type { Entity, Format } from "~/components/shared/RichText";
 // app/types/company.ts
 export interface Company {
   id: string;
@@ -19,6 +20,9 @@ export interface UpdateCompanyPayload {
 }
 
 export interface BotConfig {
+  format?: Format;
+  entities?: Entity[];
+  source?: string;
   id: string;
   companyId: string;
   botToken: string;
@@ -30,6 +34,7 @@ export interface BotConfig {
 }
 
 export interface UpdateBotConfigPayload {
+  format?: Format;
   botToken?: string;
   welcomeMessage?: string;
 }

@@ -76,9 +76,7 @@ describe("MessageComposer Component [TUSS-FE-12, TUSS-FE-13]", () => {
 
     fireEvent.change(fileInput, { target: { files: [hugeFile] } });
 
-    expect(
-      screen.getByText(/слишком большой. Максимальный размер вложения — 20 МБ/i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/слишком большой. Максимальный размер вложения — 20 МБ/i)).toBeInTheDocument();
   });
 
   it("attaches valid file and shows chip with remove option", () => {
@@ -93,4 +91,26 @@ describe("MessageComposer Component [TUSS-FE-12, TUSS-FE-13]", () => {
     expect(screen.getByText(/document\.pdf/i)).toBeInTheDocument();
     expect(screen.getByTestId("send-message-button")).toBeEnabled();
   });
+});
+
+it("wraps only the selection and sends the Markdown source", async () => {
+  const send = vi.fn().mockResolvedValue(undefined);
+  renderWithProviders(<MessageComposer onSendMessage={send} />);
+  const input = screen.getByTestId("message-input-textarea") as HTMLTextAreaElement;
+  fireEvent.click(screen.getByRole("button", { name: "Markdown" }));
+  fireEvent.change(input, { target: { value: "Это ответ" } });
+  input.setSelectionRange(4, 9);
+  fireEvent.click(screen.getByRole("button", { name: "Жирный" }));
+  expect(input).toHaveValue("Это **ответ**");
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(send).toHaveBeenCalledWith("Это **ответ**", [], "md1"));
+});
+
+it("prevents sending unresolved template variables", () => {
+  renderWithProviders(<MessageComposer onSendMessage={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Markdown" }));
+  fireEvent.change(screen.getByTestId("message-input-textarea"), {
+    target: { value: "Добрый день, {{first_name}}!" },
+  });
+  expect(screen.getByTestId("send-message-button")).toBeDisabled();
 });

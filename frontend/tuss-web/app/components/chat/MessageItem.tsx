@@ -1,3 +1,4 @@
+import {RichText} from "~/components/shared/RichText";
 import { Attachment } from "./Attachment";
 // app/components/chat/MessageItem.tsx
 import React from "react";
@@ -67,7 +68,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             textAlign: "center",
           }}
         >
-          {message.text}
+          <RichText text={message.text} entities={message.entities}/>
         </Box>
       </Box>
     );
@@ -220,7 +221,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               lineHeight: 1.45,
             }}
           >
-            {message.text}
+            <RichText text={message.text} entities={message.entities}/>
           </Typography>
         )}
 

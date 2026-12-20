@@ -1,6 +1,9 @@
+import type { Entity, Format } from "~/components/shared/RichText";
 import { apiClient } from "./client";
 
 export interface Campaign {
+  format?: Format;
+  entities?: Entity[];
   id: string;
   messageText: string;
   status: "in_progress" | "completed" | "failed";
@@ -10,10 +13,14 @@ export interface Campaign {
 }
 
 export const broadcastsApi = {
-  async create(messageText: string, key: string) {
-    const { data } = await apiClient.post<Campaign>("/broadcasts", { messageText }, {
-      headers: { "Idempotency-Key": key },
-    });
+  async create(messageText: string, key: string, format?: Format) {
+    const { data } = await apiClient.post<Campaign>(
+      "/broadcasts",
+      { messageText, format },
+      {
+        headers: { "Idempotency-Key": key },
+      },
+    );
     return data;
   },
   async get(id: string) {

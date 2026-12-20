@@ -1,3 +1,4 @@
+import type { Entity, Format } from "~/components/shared/RichText";
 // app/types/message.ts
 export type MessageSenderType = "client" | "operator" | "system";
 export type AttachmentFileType = "photo" | "document";
@@ -12,6 +13,8 @@ export interface MessageAttachment {
 }
 
 export interface TicketMessage {
+  format?: Format;
+  entities?: Entity[];
   id: string;
   ticketId: string;
   senderType: MessageSenderType;
@@ -24,6 +27,7 @@ export interface TicketMessage {
 }
 
 export interface SendMessagePayload {
+  format?: Format;
   ticketId: string;
   text: string;
   attachments?: File[];
