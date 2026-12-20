@@ -10,14 +10,7 @@ logger = logging.getLogger(__name__)
 async def global_error_handler(event: ErrorEvent) -> bool:
     error = event.exception
 
-    logger.error(
-        "Unhandled bot error",
-        exc_info=(
-            type(error),
-            error,
-            error.__traceback__,
-        ),
-    )
+    logger.error("Unhandled bot error: %s", type(error).__name__)
 
     try:
         if event.update.message is not None:
@@ -29,9 +22,7 @@ async def global_error_handler(event: ErrorEvent) -> bool:
                 texts.ERR_GENERIC,
                 show_alert=True,
             )
-    except TelegramAPIError:
-        logger.exception(
-            "Failed to notify user about bot error"
-        )
+    except TelegramAPIError as exc:
+        logger.warning("Failed to notify user about bot error: %s", type(exc).__name__)
 
     return True

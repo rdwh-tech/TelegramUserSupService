@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     MQ_ENABLED: bool = False # Заглушка потребителя
     MQ_QUEUE: str = "" # По умолчанию bot.<COMPANY_ID>.events
 
+    MINIAPP_BASE_URL: str = ""  # HTTPS origin; empty disables Mini App
+
     # Прочее
     LOG_LEVEL: str = "INFO"
     DEBUG_COMMANDS: bool = False  # Переключение имитации событий оператора без RabbitMQ (для debug.py)

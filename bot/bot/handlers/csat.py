@@ -8,6 +8,12 @@ from bot import texts
 from bot.keyboards.callbacks import CSAT_PREFIX, parse_csat_data
 from bot.keyboards.main_menu import main_menu_keyboard
 from bot.services.api_client import ApiClient, ApiError
+from bot.services.client_context import (
+    RATING_PROMPT,
+    apply_context,
+    clear_preserving_pending,
+)
+from bot.services.miniapp import with_miniapp
 from bot.states import BotState
 
 router = Router(name="csat")
@@ -18,6 +24,7 @@ async def handle_csat(
     callback: CallbackQuery,
     state: FSMContext,
     api_client: ApiClient,
+    miniapp=None,
 ) -> None:
     parsed = parse_csat_data(callback.data)
 
@@ -49,6 +56,10 @@ async def handle_csat(
     pending = context.get("pending_rating")
 
     if not pending or pending.get("ticket_id") != ticket_id:
+        await apply_context(state, context)
+        await callback.message.edit_reply_markup(reply_markup=with_miniapp(miniapp, ticket_id=ticket_id))
+        if not pending or pending.get("ticket_id") == ticket_id:
+            await state.update_data(**{RATING_PROMPT: None})
         await callback.answer(
             texts.CSAT_ALREADY_RATED,
             show_alert=True,
@@ -75,6 +86,13 @@ async def handle_csat(
         return
 
     if not submitted:
+        try:
+            latest = await api_client.get_client_context(callback.from_user.id)
+        except ApiError:
+            await callback.answer(texts.ERR_SERVICE_UNAVAILABLE, show_alert=True)
+            return
+        await apply_context(state, latest)
+        await callback.message.edit_reply_markup(reply_markup=with_miniapp(miniapp, ticket_id=ticket_id))
         await callback.answer(
             texts.CSAT_ALREADY_RATED,
             show_alert=True,
@@ -83,7 +101,9 @@ async def handle_csat(
 
     active = context.get("active_ticket")
 
-    await state.clear()
+    if (await state.get_data()).get(RATING_PROMPT):
+        await state.update_data(**{RATING_PROMPT: None})
+    await clear_preserving_pending(state)
 
     if active:
         await state.update_data(
@@ -91,10 +111,10 @@ async def handle_csat(
             ticket_number=active.get("ticket_number"),
         )
         await state.set_state(BotState.ACTIVE_DIALOG)
-        keyboard = None
+        keyboard = with_miniapp(miniapp, ticket_id=active["ticket_id"])
     else:
         await state.set_state(BotState.MAIN_MENU)
-        keyboard = main_menu_keyboard()
+        keyboard = with_miniapp(miniapp, main_menu_keyboard(), ticket_id)
 
     await callback.message.edit_text(
         texts.CSAT_THANKS,

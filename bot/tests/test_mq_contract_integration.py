@@ -98,6 +98,7 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.api = Mock()
         self.api.get_config = AsyncMock(return_value={})
         self.api.get_faq = AsyncMock(return_value=[])
+        self.api.get_client_context = AsyncMock(return_value={"active_ticket": None, "pending_rating": {"ticket_id": TICKET_ID, "ticket_number": 1042}})
         self.api.download_attachment = AsyncMock(
             return_value=(b"example PDF", "instruction.pdf", "application/pdf")
         )
@@ -116,6 +117,25 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
             redis=self.redis,
             handler=self.handler,
         )
+
+    async def test_post_mvp_formatted_event_examples(self):
+        examples = json.loads((Path(__file__).parent / "fixtures" / "post_mvp_formatted_events.json").read_text(encoding="utf-8"))
+        operator = FakeMessage(json.dumps(examples["BotMessageOperator"]).encode())
+        self.assertEqual(await self.consumer.process(self.channel, operator), "message.operator")
+        operator.ack.assert_awaited_once()
+        expected = [{"type": "bold", "offset": 3, "length": 6}]
+        self.assertEqual(self.bot.send_document.await_args.kwargs["caption"], "👋 Привет")
+        self.assertEqual(self.bot.send_document.await_args.kwargs["caption_entities"], expected)
+        self.api.get_broadcast_recipients.return_value = {"items": [
+            {"client_id": str(uuid4()), "telegram_chat_id": CHAT_ID}
+        ], "next_cursor": None}
+        broadcast = examples["BotBroadcastRequested"]
+        broadcast["payload"]["total_recipients"] = 1
+        message = FakeMessage(json.dumps(broadcast).encode())
+        with patch("bot.services.broadcast_delivery.asyncio.sleep", new_callable=AsyncMock):
+            self.assertEqual(await self.consumer.process(self.channel, message), "broadcast.requested")
+        message.ack.assert_awaited_once()
+        self.bot.send_message.assert_awaited_once_with(CHAT_ID, "👋 Привет", parse_mode=None, entities=expected)
 
     @staticmethod
     def fixture(name):
@@ -203,6 +223,26 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
             CHAT_ID, texts.TICKET_WAITING_CLIENT.format(ticket_number=1042)
         )
 
+    async def test_l2_return_and_reassignment_are_distinct_events(self):
+        data = json.loads(self.fixture("bot_ticket_status_changed.json"))
+        data["payload"].update(old_status="in_progress", new_status="in_progress", trigger_type="system_reassign")
+        for _ in range(2):
+            message = FakeMessage(json.dumps(data).encode())
+            self.assertEqual(await self.consumer.process(self.channel, message), "ticket.status_changed")
+            message.ack.assert_awaited_once()
+        taken = json.loads(self.fixture("bot_ticket_taken.json"))
+        taken["payload"]["escalation_level"] = "l2"
+        for _ in range(2):
+            taken["event_id"] = str(uuid4())
+            message = FakeMessage(json.dumps(taken).encode())
+            self.assertEqual(await self.consumer.process(self.channel, message), "ticket.taken")
+            message.ack.assert_awaited_once()
+        self.assertEqual(self.bot.send_message.await_args_list, [
+            call(CHAT_ID, texts.TICKET_RETURNED_TO_QUEUE.format(ticket_number=1042)),
+            call(CHAT_ID, texts.OPERATOR_CONNECTED),
+            call(CHAT_ID, texts.OPERATOR_CONNECTED),
+        ])
+
     async def test_ticket_closed_fixture_enters_rating_state(self):
         self.context.get_data.return_value = {"ticket_id": TICKET_ID}
         message, result = await self.process_fixture("bot_ticket_closed.json")
@@ -211,10 +251,11 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.bot.send_message.assert_awaited_once()
         self.context.clear.assert_awaited_once()
         self.context.set_state.assert_awaited_once_with(BotState.CSAT_RATING)
-        self.context.update_data.assert_awaited_once_with(
+        self.context.update_data.assert_any_await(
             pending_rating_ticket_id=TICKET_ID,
             pending_rating_ticket_number=1042,
         )
+        self.context.update_data.assert_any_await(rating_prompt={"message_id": 101, "ticket_id": TICKET_ID})
 
     async def test_repeated_delivery_same_event_id_has_no_extra_effect(self):
         first, _ = await self.process_fixture("bot_ticket_taken.json")
@@ -271,7 +312,7 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot.send_message.await_count, 500)
         self.assertEqual(
             self.bot.send_message.await_args_list[0],
-            call(10_000, "Завтра сервис будет недоступен с 02:00 до 04:00"),
+            call(10_000, "Завтра сервис будет недоступен с 02:00 до 04:00", parse_mode=None, entities=[]),
         )
         self.api.report_broadcast_progress.assert_awaited_once_with(
             CAMPAIGN_ID, sent=500, failed=0, finished=True,
