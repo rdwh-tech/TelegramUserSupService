@@ -53,7 +53,7 @@ func TestRunMigrationCreatesCurrentSchema(t *testing.T) {
 	if err := admin.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE'", schema).Scan(&tableCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if tableCount != 30 {
-		t.Fatalf("got %d migrated tables, want 30", tableCount)
+	if tableCount != 31 {
+		t.Fatalf("got %d migrated tables, want 31", tableCount)
 	}
 }

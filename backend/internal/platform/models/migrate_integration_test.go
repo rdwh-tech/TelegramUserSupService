@@ -127,8 +127,8 @@ func TestBaselineMigrationRerun(t *testing.T) {
 	if err := db.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'").Scan(&tableCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if tableCount != 30 {
-		t.Fatalf("got %d migrated tables, want 30", tableCount)
+	if tableCount != 31 {
+		t.Fatalf("got %d migrated tables, want 31", tableCount)
 	}
 	var markerCount int64
 	if err := db.Raw("SELECT count(*) FROM companies WHERE name = ?", marker).Scan(&markerCount).Error; err != nil {
@@ -250,7 +250,7 @@ func TestAPIOneSchemaUpgradesWithoutLosingData(t *testing.T) {
 	if err := db.Raw(`SELECT version FROM schema_migrations ORDER BY version`).Scan(&versions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(versions) != "[1 2 3 4 5 6 7 8 9 10 11]" {
+	if fmt.Sprint(versions) != "[1 2 3 4 5 6 7 8 9 10 11 12]" {
 		t.Fatalf("migration versions=%v", versions)
 	}
 	var authAttemptsTable bool
@@ -338,5 +338,24 @@ func TestDispatchBackfillAndAssignmentIdentity(t *testing.T) {
 		if err := db.Raw("SELECT "+step.check+" FROM tickets WHERE id=?", first, f.ticketID).Scan(&ok).Error; err != nil || !ok {
 			t.Fatal(step, err)
 		}
+	}
+}
+
+func TestDialogSequenceUpgrade(t *testing.T) {
+	db := migrationTestDatabase(t)
+	createAPIOneSchema(t, db)
+	f := seedLegacyTicket(t, db)
+	if err := db.Exec("INSERT INTO ticket_messages(ticket_id,sender_type,content,created_at) VALUES(?,'client','second',now()),(?,'client','first',now()-interval '1 minute')", f.ticketID, f.ticketID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateUp(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO ticket_messages(ticket_id,sender_type,content) VALUES(?,'client','third')", f.ticketID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var ordered string
+	if err := db.Raw("SELECT string_agg(content||dialog_seq,',' ORDER BY dialog_seq) FROM ticket_messages WHERE ticket_id=?", f.ticketID).Scan(&ordered).Error; err != nil || ordered != "first1,second2,third3" {
+		t.Fatal(ordered, err)
 	}
 }
