@@ -47,7 +47,7 @@ class DialogHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.api = NS(
             send_message=AsyncMock(),
-            get_active_ticket=AsyncMock(return_value=None),
+            get_client_context=AsyncMock(return_value={"active_ticket": {"ticket_id": "ticket-123", "ticket_number": 42}, "pending_rating": None}),
         )
 
     async def test_send_text(self):
@@ -108,6 +108,22 @@ class DialogHandlerTests(unittest.IsolatedAsyncioTestCase):
             file_size_bytes=1000,
         )
 
+    async def test_reserved_new_ticket_accepts_document(self):
+        from bot.services.api_client import StubApiClient
+
+        api = StubApiClient("company")
+        ticket = await api.create_ticket(123, 123, "client", "Client")
+        self.state.get_data.return_value = {"ticket_id": ticket["ticket_id"]}
+        message = make_message(document=NS(file_id="file-1", file_name="test.pdf",
+                                           file_size=20, mime_type="application/pdf"))
+        await active_dialog_message(message, self.state, api)
+        await active_dialog_message(message, self.state, api)
+        self.assertEqual(len(api.sent_messages), 1)
+        self.assertEqual(api.sent_messages[0]["telegram_message_id"], 100)
+        self.assertEqual(api.sent_messages[0]["ticket_id"], ticket["ticket_id"])
+        self.assertEqual(api.sent_messages[0]["ticket_status"], "new")
+        message.answer.assert_not_awaited()
+
     async def test_sticker_rejected(self):
         self.message.text = None
         self.message.sticker = NS(file_id="sticker")
@@ -123,21 +139,23 @@ class DialogHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_restore_ticket_from_api(self):
         self.state.get_data.return_value = {}
-        self.api.get_active_ticket.return_value = {
+        self.api.get_client_context.return_value = {"active_ticket": {
             "ticket_id": "restored-1",
             "ticket_number": 17,
-        }
+        }, "pending_rating": None}
 
         await active_dialog_message(
             self.message, self.state, self.api
         )
 
-        self.api.get_active_ticket.assert_awaited_once_with(
+        self.api.get_client_context.assert_awaited_once_with(
             123
         )
         self.state.update_data.assert_awaited_once_with(
             ticket_id="restored-1",
             ticket_number=17,
+            reopen_ticket_id=None,
+            reopen_prompt_message_id=None,
         )
         self.assertEqual(
             self.api.send_message.await_args.kwargs["ticket_id"],
@@ -146,6 +164,7 @@ class DialogHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_active_ticket(self):
         self.state.get_data.return_value = {}
+        self.api.get_client_context.return_value = {"active_ticket": None, "pending_rating": None}
 
         await active_dialog_message(
             self.message, self.state, self.api
@@ -153,11 +172,9 @@ class DialogHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         self.api.send_message.assert_not_awaited()
         self.state.clear.assert_awaited_once()
-        self.state.set_state.assert_awaited_once_with(
-            BotState.MAIN_MENU
-        )
-        args, _ = self.message.answer.await_args
-        self.assertEqual(args[0], texts.TICKET_NO_ACTIVE)
+        self.state.set_state.assert_awaited_once_with(BotState.MAIN_MENU)
+        self.assertEqual(self.message.answer.await_args_list[0].args[0], texts.TICKET_NO_ACTIVE)
+        self.assertEqual(self.message.answer.await_args_list[-1].args[0], "Сообщение сохранено. Нажмите кнопку, чтобы повторить отправку.")
 
     async def test_closed_ticket(self):
         self.api.send_message.side_effect = TicketClosedError(
@@ -171,9 +188,7 @@ class DialogHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.state.clear.assert_awaited_once()
-        self.state.set_state.assert_awaited_once_with(
-            BotState.MAIN_MENU
-        )
+        self.state.set_state.assert_awaited_with(BotState.MAIN_MENU)
 
     async def test_attachment_too_large(self):
         self.api.send_message.side_effect = ApiError(
@@ -200,9 +215,8 @@ class DialogHandlerTests(unittest.IsolatedAsyncioTestCase):
             self.message, self.state, self.api
         )
 
-        self.message.answer.assert_awaited_once_with(
-            texts.ERR_SEND_FAILED
-        )
+        self.assertEqual(self.message.answer.await_args.args[0], "Сообщение сохранено. Нажмите кнопку, чтобы повторить отправку.")
+        self.assertEqual(self.state.update_data.await_args.kwargs["pending_messages"][0]["payload"]["content"], "Здравствуйте")
 
     async def test_closed_ticket_shows_reopen_button(self):
         self.message.answer.return_value = NS(message_id=777)
@@ -217,7 +231,7 @@ class DialogHandlerTests(unittest.IsolatedAsyncioTestCase):
             self.message, self.state, self.api
         )
 
-        args, kwargs = self.message.answer.await_args
+        args, kwargs = self.message.answer.await_args_list[0]
 
         self.assertEqual(
             args[0], texts.TICKET_CLOSED_REOPEN
@@ -228,7 +242,7 @@ class DialogHandlerTests(unittest.IsolatedAsyncioTestCase):
             "reopen_ticket",
         )
 
-        self.state.update_data.assert_awaited_once_with(
+        self.state.update_data.assert_any_await(
             reopen_ticket_id="ticket-123",
             reopen_prompt_message_id=777,
         )

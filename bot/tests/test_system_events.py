@@ -52,6 +52,21 @@ class SystemEventTests(unittest.IsolatedAsyncioTestCase):
             texts.TICKET_RETURNED_TO_QUEUE.format(ticket_number=42),
         )
 
+    def test_reassign_l1_and_l2_allowed_transitions(self):
+        for old in ("in_progress", "waiting_client"):
+            for new in ("new", "in_progress"):
+                with self.subTest(old=old, new=new):
+                    self.assertEqual(ticket_status_notification({
+                        "old_status": old, "new_status": new, "trigger_type": "system_reassign",
+                    }, 42), texts.TICKET_RETURNED_TO_QUEUE.format(ticket_number=42))
+
+    def test_reassign_does_not_accept_closed_or_new_ticket(self):
+        for old in ("new", "closed"):
+            with self.subTest(old=old), self.assertRaises(InvalidSystemEventPayloadError):
+                ticket_status_notification({
+                    "old_status": old, "new_status": "in_progress", "trigger_type": "system_reassign",
+                }, 42)
+
     def test_client_message_does_not_send_duplicate_notification(self):
         payload = {
             "old_status": "waiting_client",
