@@ -84,7 +84,7 @@ class OperatorDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_text_sends_and_reports_delivery(self):
         await self.deliver()
-        self.bot.send_message.assert_awaited_once_with(123, "Hello")
+        self.bot.send_message.assert_awaited_once_with(123, "Hello", parse_mode=None, entities=[])
         self.api.report_delivery.assert_awaited_once_with(
             self.message_id, True, telegram_message_id=101
         )
@@ -133,7 +133,7 @@ class OperatorDeliveryTests(unittest.IsolatedAsyncioTestCase):
             {"file_type": "document", "download_path": f"/internal/bot/v1/attachments/{uuid4()}/file"}
         ]
         await self.deliver()
-        self.bot.send_message.assert_awaited_once_with(123, "x" * 1025)
+        self.bot.send_message.assert_awaited_once_with(123, "x" * 1025, parse_mode=None, entities=[])
         self.assertIsNone(self.bot.send_document.await_args.kwargs["caption"])
 
     async def test_long_text_splits_at_4096(self):
