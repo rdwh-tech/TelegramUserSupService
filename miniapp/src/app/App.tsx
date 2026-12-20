@@ -1,0 +1,64 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Box, CssBaseline, ThemeProvider } from "@mui/material";
+import { parseLaunchRoute } from "./launchRoute";
+import { buildM3Theme } from "../theme/m3Theme";
+import { useTelegramWebApp } from "../telegram/useTelegramWebApp";
+import { EmptyState, ErrorState } from "../ui/ScreenState";
+import { M3Button } from "../ui/M3Button";
+
+export function App() {
+  const { webApp, mode, height, safeArea, setBackHandler } = useTelegramWebApp();
+  const [route, setRoute] = useState(() => parseLaunchRoute(window.location.pathname, window.location.search));
+  const theme = useMemo(() => buildM3Theme({ preset: "telegram", mode, density: "comfortable" }), [mode]);
+
+  const openHome = useCallback(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("ticket");
+    window.history.replaceState(window.history.state, "", url);
+    setRoute(parseLaunchRoute(url.pathname, url.search));
+  }, []);
+
+  useEffect(() => {
+    const handleNavigation = () => setRoute(parseLaunchRoute(window.location.pathname, window.location.search));
+    window.addEventListener("popstate", handleNavigation);
+    return () => window.removeEventListener("popstate", handleNavigation);
+  }, []);
+
+  useEffect(() => {
+    setBackHandler(webApp && route?.ticketId ? openHome : null);
+  }, [webApp, route?.ticketId, openHome, setBackHandler]);
+
+  const padding = (side: keyof typeof safeArea) => `max(env(safe-area-inset-${side}, 0px), ${safeArea[side]}px)`;
+
+  return (
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      <Box
+        className="app-shell"
+        sx={{
+          ...(height !== null && { height: `${height}px` }),
+          paddingTop: padding("top"),
+          paddingRight: padding("right"),
+          paddingBottom: padding("bottom"),
+          paddingLeft: padding("left"),
+          bgcolor: "background.default",
+        }}
+      >
+        <Box component="main" className="app-screen" sx={{ p: 2 }}>
+          {!webApp ? (
+            <EmptyState title="Откройте приложение в Telegram" description="Перейдите в чат с ботом поддержки и откройте приложение из его меню." />
+          ) : !route ? (
+            <ErrorState title="Некорректная ссылка" description="Откройте приложение из меню своего бота поддержки." />
+          ) : route.ticketId ? (
+            <>
+              <EmptyState title="Обращение" description="Данные обращения пока недоступны." icon="chat" />
+              <M3Button fullWidth variant="outlined" onClick={openHome}>На главную</M3Button>
+            </>
+          ) : (
+            <EmptyState title="Поддержка" description="Сервис пока недоступен." />
+          )}
+        </Box>
+      </Box>
+    </ThemeProvider>
+  );
+}
