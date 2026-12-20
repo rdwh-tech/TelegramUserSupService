@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
 	"log/slog"
 	"net"
 	"net/http"
@@ -159,6 +160,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		messageService.SetClientFileSource(fileSource)
 		authHandler = webtransport.NewHandlerWithManagement(authService, companyService, staffService, ticketService, settingsService, managementService, logger)
 		botHandler = bottransport.NewHandlerWithSettings(ticketService, settingsService, logger)
+		authHandler.SetDispatch(dispatch.New(db.DB))
 		authHandler.SetTemplateService(companies.NewTemplates(companyRepo))
 		authHandler.SetMessageService(messageService)
 		botHandler.SetMessageService(messageService)

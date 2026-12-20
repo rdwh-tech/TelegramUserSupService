@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,7 +18,12 @@ import (
 )
 
 func (r *PostgresRepository) WithinCompany(ctx context.Context, id uuid.UUID, fn func(ManagementRepository) error) error {
-	return database.WithinCompany(ctx, r.db, id, func(tx *gorm.DB) error { return fn(r.withDB(tx)) })
+	return database.WithinCompany(ctx, r.db, id, func(tx *gorm.DB) error {
+		if err := dispatch.Lock(tx, id); err != nil {
+			return err
+		}
+		return fn(r.withDB(tx))
+	})
 }
 func mapMember(row models.User) Member {
 	member := Member{ID: row.ID, Login: row.Login, FullName: row.FullName, Role: auth.Role(row.Role), IsBlocked: row.IsBlocked, CreatedAt: row.CreatedAt}
@@ -94,6 +100,9 @@ func (r *PostgresRepository) Member(ctx context.Context, companyID, id uuid.UUID
 	return member, nil
 }
 func (r *PostgresRepository) SaveMember(ctx context.Context, companyID, id uuid.UUID, role auth.Role, blocked, exclude bool, at time.Time) error {
+	if err := dispatch.StaffChanged(r.db, companyID, id); err != nil {
+		return err
+	}
 	if exclude {
 		// The tenant policy cannot move a row out of its company. Use the narrow
 		// auth role after all tenant operations, still with an explicit scope.

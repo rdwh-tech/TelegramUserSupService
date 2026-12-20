@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
 	"log/slog"
 	"strings"
 	"time"
@@ -112,7 +113,7 @@ func (r *PostgresRepository) RevokeSession(ctx context.Context, id uuid.UUID, no
 	if err := r.db.WithContext(ctx).Model(&models.UserSession{}).Where("id=?", id).Updates(map[string]any{"is_revoked": true, "revoked_at": now}).Error; err != nil {
 		return r.dbError(ctx, "revoke session", err)
 	}
-	return nil
+	return dispatch.Logout(r.db, id)
 }
 func (r *PostgresRepository) UpdateFullName(ctx context.Context, id uuid.UUID, name string, now time.Time) error {
 	if err := r.db.WithContext(ctx).Model(&models.User{}).Where("id=?", id).Updates(map[string]any{"full_name": name, "updated_at": now}).Error; err != nil {
