@@ -18,6 +18,7 @@ from .. import texts
 
 log = logging.getLogger(__name__)
 PREFIX = "/internal/bot/v1"
+_UNSET = object()
 
 
 class ApiError(Exception):
@@ -49,6 +50,10 @@ class ApiClient(ABC):
     async def get_welcome_message(self) -> str:
         return (await self.get_config()).get("welcome_message") or ""
 
+    async def get_welcome_content(self) -> tuple[str, list[dict]]:
+        config = await self.get_config()
+        return config.get("welcome_message") or "", config.get("welcome_entities") or []
+
     async def get_attachment_limits(self) -> dict:
         return (await self.get_config()).get("attachment_limits", {})
 
@@ -57,7 +62,7 @@ class ApiClient(ABC):
 
     @abstractmethod
     async def register_client(self, telegram_user_id: int, telegram_chat_id: int,
-                              username: str | None, full_name: str) -> dict: ...
+                              username: str | None, full_name: str, first_name=_UNSET) -> dict: ...
 
     @abstractmethod
     async def get_client_context(self, telegram_user_id: int) -> dict: ...
@@ -68,7 +73,7 @@ class ApiClient(ABC):
     @abstractmethod
     async def create_ticket(self, telegram_user_id: int, telegram_chat_id: int,
                             telegram_username: str | None, telegram_full_name: str,
-                            idempotency_key: str | None = None) -> dict: ...
+                            idempotency_key: str | None = None, first_name=_UNSET) -> dict: ...
 
     @abstractmethod
     async def send_message(self, ticket_id: str, message_type: str, content: str | None = None,
@@ -117,7 +122,7 @@ class StubApiClient(ApiClient):
 
     async def get_config(self, *, refresh=False):
         return {"company_id": self.company_id, "company_name": "Demo", "is_company_active": True,
-                "welcome_message": texts.WELCOME_DEFAULT,
+                "welcome_message": texts.WELCOME_DEFAULT, "welcome_entities": [],
                 "attachment_limits": {"max_file_size_bytes": 20 * 1024 * 1024,
                                       "photo_mime_types": ["image/jpeg", "image/png", "image/webp"],
                                       "document_extensions": [".pdf", ".docx", ".txt", ".zip"]},
@@ -127,12 +132,17 @@ class StubApiClient(ApiClient):
         return [{"id": "1", "question": "Как создать обращение?", "answer": "Нажмите «Связаться с человеком»", "sort_order": 1},
                 {"id": "2", "question": "Как долго ждать ответа?", "answer": "Мы отвечаем в течение 15 минут", "sort_order": 2}]
 
-    async def register_client(self, telegram_user_id, telegram_chat_id, username, full_name):
+    async def register_client(self, telegram_user_id, telegram_chat_id, username, full_name, first_name=_UNSET):
         created = telegram_user_id not in self._clients
         client_id = (str(uuid.uuid4()) if created else self._clients[telegram_user_id]["client_id"])
+        previous = self._clients.get(telegram_user_id, {})
         self._clients[telegram_user_id] = {"client_id": client_id,
                                            "telegram_chat_id": telegram_chat_id,
                                            "username": username, "full_name": full_name}
+        if first_name is not _UNSET:
+            self._clients[telegram_user_id]["first_name"] = first_name
+        elif "first_name" in previous:
+            self._clients[telegram_user_id]["first_name"] = previous["first_name"]
         return {"client_id": client_id, "telegram_user_id": telegram_user_id, "created": created}
 
     def _active_of(self, telegram_user_id):
@@ -150,14 +160,14 @@ class StubApiClient(ApiClient):
                 "active_ticket": self._active_of(telegram_user_id), "pending_rating": pending}
 
     async def create_ticket(self, telegram_user_id, telegram_chat_id, telegram_username, telegram_full_name,
-                            idempotency_key=None):
+                            idempotency_key=None, first_name=_UNSET):
         if idempotency_key and idempotency_key in self._idempotency:
             return self._idempotency[idempotency_key].copy()
         active = self._active_of(telegram_user_id)
         if active:
             raise ActiveTicketExistsError("active ticket exists", code="CLIENT_ACTIVE_TICKET_EXISTS",
                                           status=409, details=active)
-        await self.register_client(telegram_user_id, telegram_chat_id, telegram_username, telegram_full_name)
+        await self.register_client(telegram_user_id, telegram_chat_id, telegram_username, telegram_full_name, first_name)
         self._counter += 1
         ticket_id = str(uuid.uuid4())
         self._tickets[ticket_id] = {"user": telegram_user_id, "status": "new", "ticket_number": self._counter}
@@ -350,9 +360,11 @@ class HttpApiClient(ApiClient):
             await self._redis.setex(self._faq_cache_key, 3600, json.dumps(self._faq, ensure_ascii=False))
         return self._faq
 
-    async def register_client(self, telegram_user_id, telegram_chat_id, username, full_name):
-        response = await self._request("PUT", f"/clients/{telegram_user_id}", json={
-            "telegram_chat_id": telegram_chat_id, "username": username, "full_name": full_name})
+    async def register_client(self, telegram_user_id, telegram_chat_id, username, full_name, first_name=_UNSET):
+        body = {"telegram_chat_id": telegram_chat_id, "username": username, "full_name": full_name}
+        if first_name is not _UNSET:
+            body["first_name"] = first_name
+        response = await self._request("PUT", f"/clients/{telegram_user_id}", json=body)
         return self._json(response, "client")
 
     async def get_client_context(self, telegram_user_id):
@@ -363,12 +375,14 @@ class HttpApiClient(ApiClient):
         return data
 
     async def create_ticket(self, telegram_user_id, telegram_chat_id, telegram_username, telegram_full_name,
-                            idempotency_key=None):
+                            idempotency_key=None, first_name=_UNSET):
         key = idempotency_key or str(uuid.uuid4())
+        body = {"telegram_user_id": telegram_user_id, "telegram_chat_id": telegram_chat_id,
+                "username": telegram_username, "full_name": telegram_full_name}
+        if first_name is not _UNSET:
+            body["first_name"] = first_name
         data = self._json(await self._request("POST", "/tickets", expected=(201,), retryable=True,
-                                              headers={"Idempotency-Key": key}, json={
-            "telegram_user_id": telegram_user_id, "telegram_chat_id": telegram_chat_id,
-            "username": telegram_username, "full_name": telegram_full_name}), "ticket")
+                                              headers={"Idempotency-Key": key}, json=body), "ticket")
         if not data.get("ticket_id") or not isinstance(data.get("ticket_number"), int):
             raise ApiError("create ticket: unexpected response")
         return data
