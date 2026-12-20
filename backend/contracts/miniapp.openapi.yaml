@@ -1,0 +1,856 @@
+---
+openapi: 3.0.3
+info:
+  title: TUSS • Mini App
+  version: 1.1.0
+  description: |
+    Полные пути. Передавать X-Request-Id в формате UUID.
+    При наличии обязательного Idempotency-Key использовать один UUID на логическую операцию.
+    Повтор с тем же телом возвращает сохранённый результат. Изменение тела даёт 422 IDEMPOTENCY_MISMATCH.
+    При 409 перечитать актуальный ресурс. При 429 соблюдать Retry-After.
+    Параметры времени — RFC 3339 с часовым поясом. Сроки и права проверяет сервер.
+paths:
+  "/api/miniapp/v1/session":
+    post:
+      operationId: exchangeInitData
+      tags:
+      - S3
+      summary: Telegram • exchangeInitData
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - accessToken
+                - expiresAt
+                properties:
+                  accessToken:
+                    type: string
+                  expiresAt:
+                    type: string
+                    format: date-time
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - companyId
+              - initData
+              properties:
+                companyId:
+                  type: string
+                  format: uuid
+                initData:
+                  type: string
+                  minLength: 1
+                  maxLength: 16384
+  "/api/miniapp/v1/home":
+    get:
+      operationId: miniHome
+      tags:
+      - S3
+      summary: Клиент • miniHome
+      security:
+      - mini: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - companyName
+                - welcome
+                - active
+                - lastClosed
+                - pendingRatingId
+                properties:
+                  companyName:
+                    type: string
+                  welcome:
+                    "$ref": "#/components/schemas/RichText"
+                  active:
+                    type: object
+                    required:
+                    - id
+                    - ticketNumber
+                    - status
+                    - level
+                    - cycle
+                    - assigned
+                    - canRate
+                    - canReopen
+                    - createdAt
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      ticketNumber:
+                        type: integer
+                        minimum: 1
+                      status:
+                        type: string
+                        enum:
+                        - new
+                        - in_progress
+                        - waiting_client
+                        - closed
+                      level:
+                        type: string
+                        enum:
+                        - l1
+                        - l2
+                      cycle:
+                        type: integer
+                        minimum: 1
+                      assigned:
+                        type: boolean
+                      canRate:
+                        type: boolean
+                      canReopen:
+                        type: boolean
+                      createdAt:
+                        type: string
+                        format: date-time
+                    nullable: true
+                  lastClosed:
+                    type: object
+                    required:
+                    - id
+                    - ticketNumber
+                    - status
+                    - level
+                    - cycle
+                    - assigned
+                    - canRate
+                    - canReopen
+                    - createdAt
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      ticketNumber:
+                        type: integer
+                        minimum: 1
+                      status:
+                        type: string
+                        enum:
+                        - new
+                        - in_progress
+                        - waiting_client
+                        - closed
+                      level:
+                        type: string
+                        enum:
+                        - l1
+                        - l2
+                      cycle:
+                        type: integer
+                        minimum: 1
+                      assigned:
+                        type: boolean
+                      canRate:
+                        type: boolean
+                      canReopen:
+                        type: boolean
+                      createdAt:
+                        type: string
+                        format: date-time
+                    nullable: true
+                  pendingRatingId:
+                    type: string
+                    format: uuid
+                    nullable: true
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/miniapp/v1/faq":
+    get:
+      operationId: miniFAQ
+      tags:
+      - S3
+      summary: Клиент • miniFAQ
+      security:
+      - mini: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - id
+                  - question
+                  - answer
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    question:
+                      type: string
+                    answer:
+                      "$ref": "#/components/schemas/RichText"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/miniapp/v1/announcements":
+    get:
+      operationId: miniNews
+      tags:
+      - S3
+      summary: Клиент • miniNews
+      security:
+      - mini: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - nextCursor
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - publishedAt
+                      - body
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        publishedAt:
+                          type: string
+                          format: date-time
+                        body:
+                          "$ref": "#/components/schemas/RichText"
+                  nextCursor:
+                    type: string
+                    nullable: true
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 30
+  "/api/miniapp/v1/tickets":
+    post:
+      operationId: miniCreate
+      tags:
+      - S3
+      summary: Клиент • miniCreate
+      security:
+      - mini: []
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ClientTicket"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+  "/api/miniapp/v1/tickets/{ticketId}":
+    get:
+      operationId: miniTicket
+      tags:
+      - S3
+      summary: Клиент • miniTicket
+      security:
+      - mini: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ClientTicket"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  "/api/miniapp/v1/tickets/{ticketId}/reopen":
+    post:
+      operationId: miniReopen
+      tags:
+      - S3
+      summary: Клиент • miniReopen
+      security:
+      - mini: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ClientTicket"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - cycle
+              properties:
+                cycle:
+                  type: integer
+                  minimum: 1
+  "/api/miniapp/v1/tickets/{ticketId}/rating":
+    post:
+      operationId: miniRate
+      tags:
+      - S3
+      summary: Клиент • miniRate
+      security:
+      - mini: []
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - score
+                - ratedAt
+                properties:
+                  score:
+                    type: integer
+                    minimum: 1
+                    maximum: 5
+                  ratedAt:
+                    type: string
+                    format: date-time
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - score
+              - cycle
+              properties:
+                score:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+                cycle:
+                  type: integer
+                  minimum: 1
+  "/api/miniapp/v1/tickets/{ticketId}/messages":
+    get:
+      operationId: miniMessages
+      tags:
+      - S3
+      summary: Клиент • miniMessages
+      security:
+      - mini: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - ticket
+                - items
+                - hasOlder
+                - hasNewer
+                properties:
+                  ticket:
+                    "$ref": "#/components/schemas/ClientTicket"
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/ClientMessage"
+                  hasOlder:
+                    type: boolean
+                  hasNewer:
+                    type: boolean
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: before
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+      - name: after
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 30
+      description: before и after взаимоисключающие. Без курсора вернуть последние limit видимых сообщений. Порядок seq ASC.
+    post:
+      operationId: miniSend
+      tags:
+      - S3
+      summary: Клиент • miniSend
+      security:
+      - mini: []
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ClientMessage"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - cycle
+              - text
+              properties:
+                cycle:
+                  type: integer
+                  minimum: 1
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - cycle
+              - files
+              properties:
+                cycle:
+                  type: integer
+                  minimum: 1
+                files:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+                  minItems: 1
+                  maxItems: 5
+                text:
+                  type: string
+                  maxLength: 4000
+      description: Файлы до 20 МиБ каждый. Idempotency-Key сохранять для повторов.
+  "/api/miniapp/v1/attachments/{attachmentId}/file":
+    get:
+      operationId: miniDownload
+      tags:
+      - S3
+      summary: Клиент • miniDownload
+      security:
+      - mini: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+      parameters:
+      - name: attachmentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+components:
+  schemas:
+    Entity:
+      type: object
+      required:
+      - type
+      - offset
+      - length
+      properties:
+        type:
+          type: string
+          enum:
+          - bold
+          - italic
+          - strikethrough
+          - code
+          - pre
+          - text_link
+        offset:
+          type: integer
+          minimum: 0
+        length:
+          type: integer
+          minimum: 1
+        url:
+          type: string
+          pattern: "^https?://"
+          maxLength: 2048
+    RichText:
+      type: object
+      required:
+      - text
+      - entities
+      properties:
+        text:
+          type: string
+        entities:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Entity"
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          - details
+          - request_id
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: object
+              nullable: true
+              additionalProperties: true
+            request_id:
+              type: string
+    ClientTicket:
+      type: object
+      required:
+      - id
+      - ticketNumber
+      - status
+      - level
+      - cycle
+      - assigned
+      - canRate
+      - canReopen
+      - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        ticketNumber:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum:
+          - new
+          - in_progress
+          - waiting_client
+          - closed
+        level:
+          type: string
+          enum:
+          - l1
+          - l2
+        cycle:
+          type: integer
+          minimum: 1
+        assigned:
+          type: boolean
+        canRate:
+          type: boolean
+        canReopen:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    ClientFile:
+      type: object
+      required:
+      - id
+      - fileName
+      - fileSizeBytes
+      - fileType
+      - mimeType
+      properties:
+        id:
+          type: string
+          format: uuid
+        fileName:
+          type: string
+        fileSizeBytes:
+          type: integer
+          minimum: 1
+        fileType:
+          type: string
+          enum:
+          - photo
+          - document
+        mimeType:
+          type: string
+    ClientMessage:
+      type: object
+      required:
+      - id
+      - ticketId
+      - seq
+      - sender
+      - text
+      - entities
+      - attachments
+      - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        ticketId:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          minimum: 1
+        sender:
+          type: string
+          enum:
+          - client
+          - operator
+        text:
+          type: string
+        entities:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Entity"
+        attachments:
+          type: array
+          items:
+            "$ref": "#/components/schemas/ClientFile"
+        createdAt:
+          type: string
+          format: date-time
+  securitySchemes:
+    mini:
+      type: http
+      scheme: bearer
