@@ -37,6 +37,7 @@ type Presence struct {
 	LastSeenAt     *time.Time `json:"lastSeenAt"`
 }
 type Offer struct {
+	Invalidated  bool      `json:"-"`
 	ID           uuid.UUID `json:"id"`
 	TicketID     uuid.UUID `json:"ticketId"`
 	TicketNumber int64     `json:"ticketNumber"`
@@ -91,6 +92,9 @@ func begin(db *gorm.DB, co uuid.UUID, clock func() time.Time) (*transaction, err
 	if err := Lock(db, co); err != nil {
 		return nil, err
 	}
+	return lockedTransaction(db, co, clock)
+}
+func lockedTransaction(db *gorm.DB, co uuid.UUID, clock func() time.Time) (*transaction, error) {
 	x := &transaction{db: db, co: co, touched: map[uuid.UUID]bool{}}
 	result := db.Raw("SELECT dispatch_mode AS mode,dispatch_version AS version,45 AS offer_seconds,2 AS skip_limit,60 AS cooldown_seconds,45 AS offline_seconds FROM companies WHERE id=? AND is_active", co).Scan(&x.settings)
 	if result.Error != nil {
@@ -106,6 +110,20 @@ func begin(db *gorm.DB, co uuid.UUID, clock func() time.Time) (*transaction, err
 	}
 	x.now = x.now.UTC()
 	return x, nil
+}
+
+// Read the decision timestamp after all contended rows have been locked.
+func (s *Service) decisionTime(x *transaction) error {
+	if s.clock != nil {
+		x.now = s.clock().UTC()
+		return nil
+	}
+	var now time.Time
+	if err := x.db.Raw("SELECT clock_timestamp()").Row().Scan(&now); err != nil {
+		return err
+	}
+	x.now = now.UTC()
+	return nil
 }
 func (s *Service) run(ctx context.Context, a Actor, role string, fn func(*transaction) error) error {
 	if a.Company == uuid.Nil || a.ID == uuid.Nil || (a.Role != "operator_l1" && a.Role != "operator_l2" && a.Role != "admin") || (role == "admin" && a.Role != "admin") || (role == "operator" && a.Role == "admin") {
@@ -123,7 +141,7 @@ func (s *Service) run(ctx context.Context, a Actor, role string, fn func(*transa
 		if !ok {
 			return Denied
 		}
-		x, err := begin(db, a.Company, s.clock)
+		x, err := lockedTransaction(db, a.Company, s.clock)
 		if err != nil {
 			return err
 		}
@@ -191,7 +209,13 @@ func (x *transaction) presence(id uuid.UUID) ([]Presence, error) {
 }
 func (x *transaction) offers(id uuid.UUID) ([]Offer, error) {
 	var offers []Offer
-	q := `SELECT o.*,t.ticket_number,p.skips_used<2 can_skip FROM ticket_offers o JOIN tickets t ON t.id=o.ticket_id AND t.company_id=o.company_id JOIN operator_presence p ON p.company_id=o.company_id AND p.operator_id=o.operator_id WHERE o.company_id=? AND o.outcome IS NULL`
+	q := `SELECT o.*, t.ticket_number, p.skips_used < 2 AS can_skip,
+    (t.current_cycle_number <> o.cycle_number OR t.escalation_level <> o.level
+      OR t.queued_at IS DISTINCT FROM o.queued_at OR t.assigned_operator_id IS NOT NULL) AS invalidated
+ FROM ticket_offers o
+ JOIN tickets t ON t.id=o.ticket_id AND t.company_id=o.company_id
+ JOIN operator_presence p ON p.company_id=o.company_id AND p.operator_id=o.operator_id
+ WHERE o.company_id=? AND o.outcome IS NULL`
 	args := []any{x.co}
 	if id != uuid.Nil {
 		q += " AND o.operator_id=?"
