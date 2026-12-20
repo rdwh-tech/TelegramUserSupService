@@ -111,9 +111,6 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) error {
 
 type principalKey struct{}
 
-func principal(r *http.Request) api.ClientPrincipal {
-	return r.Context().Value(principalKey{}).(api.ClientPrincipal)
-}
 func (h *Handler) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := h.service.Authenticate(r.Context(), r.Header.Get("Authorization"))
