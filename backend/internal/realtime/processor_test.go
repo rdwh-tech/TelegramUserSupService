@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
 )
 
 type repositoryStub struct {
@@ -187,5 +188,29 @@ func TestProcessorRoutesInvitationOnlyToNamedUser(t *testing.T) {
 	}
 	if len(b.notices) != 1 || b.notices[0].UserID == nil || *b.notices[0].UserID != userID || b.notices[0].Audience != "personal" {
 		t.Fatalf("invitation: %+v", b.notices)
+	}
+}
+
+func TestDispatchAudiences(t *testing.T) {
+	co, id, other := uuid.New(), uuid.New(), uuid.New()
+	b := &broadcasterStub{}
+	p, _ := NewProcessor(&repositoryStub{err: errors.New("unexpected ticket read")}, b, nil)
+	for i, kind := range []string{"dispatch.operator_changed", "dispatch.queue_changed", "dispatch.mode_changed"} {
+		body := eventBody(t, co, kind, map[string]any{"operator_id": id, "level": "l1", "ticket_id": uuid.New(), "version": 2})
+		if err := p.Process(context.Background(), "realtime."+kind, body); err != nil {
+			t.Fatal(err)
+		}
+		n := b.notices[i]
+		for _, tc := range []struct {
+			id, company uuid.UUID
+			role        auth.Role
+			allow       bool
+		}{
+			{id, co, auth.RoleOperatorL1, true}, {uuid.New(), co, auth.RoleAdmin, true}, {uuid.New(), co, auth.RoleOperatorL1, i != 0}, {uuid.New(), co, auth.RoleOperatorL2, i == 2}, {id, other, auth.RoleAdmin, false},
+		} {
+			if authorized(auth.Principal{User: auth.User{ID: tc.id, CompanyID: &tc.company, Role: tc.role}}, n, Ticket{}) != tc.allow {
+				t.Fatal(kind, tc)
+			}
+		}
 	}
 }

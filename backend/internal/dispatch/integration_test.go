@@ -111,3 +111,133 @@ func TestPresence(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func seedQueue(t *testing.T, s *Service, a Actor, n int) {
+	t.Helper()
+	policy, schedule := uuid.New(), uuid.New()
+	insert := func(q string, args ...any) {
+		if err := s.db.Exec(q, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("INSERT INTO company_sla_policies(id,company_id) VALUES(?,?)", policy, a.Company)
+	insert("INSERT INTO company_schedule_versions(id,company_id,version,schedule) VALUES(?,?,1,'[]')", schedule, a.Company)
+	for i := 1; i <= n; i++ {
+		id, client := uuid.New(), uuid.New()
+		insert("INSERT INTO clients(id,company_id,telegram_user_id,telegram_chat_id) VALUES(?,?,?,?)", client, a.Company, i, i)
+		insert("INSERT INTO tickets(id,company_id,client_id,sla_policy_id,schedule_version_id,status,escalation_level,created_at) VALUES(?,?,?,?,?,'new','l1',?)", id, a.Company, client, policy, schedule, s.clock().Add(time.Duration(i-10)*time.Second))
+		insert("INSERT INTO ticket_cycles(ticket_id,cycle_number,sla_policy_id,schedule_version_id,escalation_level,started_at) VALUES(?,1,?,?,'l1',now())", id, policy, schedule)
+	}
+}
+func TestConcurrentWorkersCooldownAndTimeout(t *testing.T) {
+	s, admin, op, clock := setup(t)
+	ctx := context.Background()
+	seedQueue(t, s, admin, 3)
+	if _, err := s.Settings(ctx, admin, "auto", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Desk(ctx, op, false, "available", 1); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		results := make(chan bool, 2)
+		for j := 0; j < 2; j++ {
+			go func() {
+				made, err := s.Step(ctx, admin.Company)
+				if err != nil {
+					t.Error(err)
+				}
+				results <- made
+			}()
+		}
+		if a, b := <-results, <-results; a == b {
+			t.Fatal("expected one winner", i)
+		}
+		d, err := s.Desk(ctx, op, false, "", 0)
+		if err != nil || d.Offer == nil || d.Offer.CanSkip != (i < 2) || d.Presence.SkipsUsed != i || d.Offer.TicketNumber != int64(i+1) {
+			t.Fatal(i, d, err)
+		}
+		id, key := d.Offer.ID, uuid.New()
+		first, err := s.Decide(ctx, op, key, id, false)
+		if i < 2 {
+			if err != nil || first.Outcome != "skipped" {
+				t.Fatal(first, err)
+			}
+			replay, err := s.Decide(ctx, op, key, id, false)
+			if err != nil || !replay.DecidedAt.Equal(first.DecidedAt) {
+				t.Fatal(replay, err)
+			}
+			if _, err = s.Decide(ctx, op, uuid.New(), id, false); err != Fault("OFFER_RESOLVED") {
+				t.Fatal(err)
+			}
+		} else {
+			if err != Fault("SKIP_LIMIT_REACHED") {
+				t.Fatal(err)
+			}
+			*clock = d.Offer.ExpiresAt
+			if _, err = s.Decide(ctx, op, uuid.New(), id, true); err != Fault("OFFER_EXPIRED") {
+				t.Fatal(err)
+			}
+			d, err = s.Desk(ctx, op, true, "", 0)
+			if err != nil || d.Offer != nil || d.Presence.Availability != "break" || d.Presence.SkipsUsed != 2 {
+				t.Fatal(d, err)
+			}
+		}
+	}
+	var count int
+	if err := s.db.Raw("SELECT count(*) FROM outbox_events WHERE routing_key='analytics.dispatch.offer_resolved'").Scan(&count).Error; err != nil || count != 3 {
+		t.Fatal(count, err)
+	}
+}
+
+func TestCancellationPenaltiesAndCooldown(t *testing.T) {
+	s, admin, op, clock := setup(t)
+	ctx := context.Background()
+	seedQueue(t, s, admin, 1)
+	if _, err := s.Settings(ctx, admin, "auto", 1); err != nil {
+		t.Fatal(err)
+	}
+	get := func(status string, version int64) Desk {
+		t.Helper()
+		d, err := s.Desk(ctx, op, true, status, version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	step := func(expected bool) {
+		t.Helper()
+		if made, err := s.Step(ctx, admin.Company); err != nil || made != expected {
+			t.Fatal(made, err)
+		}
+	}
+	get("available", 1)
+	step(true)
+	d := get("", 0)
+	if d.Offer == nil {
+		t.Fatal("missing reservation")
+	}
+	if _, err := s.Settings(ctx, admin, "manual", 2); err != nil {
+		t.Fatal(err)
+	}
+	d = get("", 0)
+	if d.Offer != nil || d.Presence.SkipsUsed != 0 {
+		t.Fatal(d)
+	}
+	if _, err := s.Settings(ctx, admin, "auto", 3); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 3; i++ {
+		step(true)
+		d = get("", 0)
+		d = get("lunch", d.Presence.Version)
+		if d.Offer != nil || d.Presence.SkipsUsed != min(i, 2) {
+			t.Fatal(d)
+		}
+		get("available", d.Presence.Version)
+		step(false)
+		*clock = clock.Add(30 * time.Second)
+		get("", 0)
+		*clock = clock.Add(30 * time.Second)
+	}
+}
