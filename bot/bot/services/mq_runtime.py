@@ -13,8 +13,11 @@ async def run_polling_with_mq(
     dispatcher: object,
     api_client: object,
     settings: object,
+    miniapp=None,
 ) -> None:
     polling_kwargs = {"api_client": api_client, "close_bot_session": False}
+    if miniapp is not None:
+        polling_kwargs["miniapp"] = miniapp
     if not settings.MQ_ENABLED:
         await dispatcher.start_polling(bot, **polling_kwargs)
         return
@@ -32,6 +35,8 @@ async def run_polling_with_mq(
             fsm=dispatcher.fsm,
             api=api_client,
             redis=redis_client,
+            miniapp=miniapp,
+            event_isolation=getattr(dispatcher.fsm, "events_isolation", None),
         )
         polling_task = asyncio.create_task(
             dispatcher.start_polling(bot, **polling_kwargs),
