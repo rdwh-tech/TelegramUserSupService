@@ -52,6 +52,9 @@ export interface StaffUpdatedEvent {
 }
 
 export type WebSocketEvent =
+  | {type:"dispatch.operator_changed";payload:{operatorId:string;version:number}}
+  | {type:"dispatch.queue_changed";payload:{ticketId:string;level:"l1"|"l2"}}
+  | {type:"dispatch.mode_changed";payload:{version:number}}
   | TicketCreatedEvent
   | TicketAssignedEvent
   | TicketStatusChangedEvent

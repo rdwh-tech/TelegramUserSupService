@@ -15,6 +15,9 @@ export interface TelegramClient {
 }
 
 export interface Ticket {
+  reserved?: boolean;
+  assignmentId?: string|null;
+  queuedAt?: string|null;
   ratingScore?: number | null;
   id: string;
   ticketNumber: number;
