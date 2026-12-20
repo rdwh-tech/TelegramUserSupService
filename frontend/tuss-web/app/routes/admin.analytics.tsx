@@ -1,3 +1,4 @@
+import { DispatchReport } from "~/components/dispatch/DispatchReport";
 // app/routes/admin.analytics.tsx
 import React, { useState, useMemo } from "react";
 import {
@@ -208,6 +209,8 @@ export default function AdminAnalyticsRoute() {
 
         {/* Сетка из 6 ключевых KPI-виджетов (TUSS-FE-20) */}
         <AnalyticsKPIGrid summary={summary} isLoading={isLoadingSummary} />
+
+        <DispatchReport filter={queryFilter} operators={operators} />
 
         {/* Графики динамики тикетов и гистограмма оценок CSAT (TUSS-FE-21) */}
         <Box
