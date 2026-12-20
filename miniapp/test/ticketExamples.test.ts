@@ -42,3 +42,15 @@ it("serves exclusive history pages and preserves the true ticket snapshot", asyn
   expect((await api.miniMessages(closedId)).ticket.status).toBe("closed");
   await expect(api.miniMessages(crypto.randomUUID())).rejects.toMatchObject({ status: 404 });
 });
+
+it("returns the same sent message on retry and includes it exactly once in history", async () => {
+  const { exampleFetch } = await import("../src/api/examples");
+  const api = createMiniappApi(createTransport({ getAccessToken: () => "example", getSignal: () => new AbortController().signal, clear: () => {} }, exampleFetch));
+  const active = (await api.miniHome()).active!;
+  const options = { idempotencyKey: crypto.randomUUID() };
+  const payload = { cycle: active.cycle, text: "Привет" };
+  const sent = await api.miniSend(active.id, payload, options);
+  expect(await api.miniSend(active.id, payload, options)).toEqual(sent);
+  expect((await api.miniMessages(active.id)).items.filter(item => item.id === sent.id)).toEqual([sent]);
+  await expect(api.miniSend(active.id, { ...payload, text: "Другой текст" }, options)).rejects.toMatchObject({ code: "IDEMPOTENCY_MISMATCH" });
+});

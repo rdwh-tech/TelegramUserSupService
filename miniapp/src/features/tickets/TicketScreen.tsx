@@ -1,6 +1,7 @@
 import { Alert, Box, Card, Stack, Typography } from "@mui/material";
 import type { MiniappApi } from "../../api/miniapp";
 import { useChatSync } from "../chat/sync";
+import { MessageComposer } from "../chat/MessageComposer";
 import { MessageHistory } from "../chat/MessageHistory";
 import { M3Button } from "../../ui/M3Button";
 import { M3Icon } from "../../ui/M3Icon";
@@ -8,14 +9,14 @@ import { ErrorState, LoadingState } from "../../ui/ScreenState";
 import { getTicketStatus } from "./status";
 
 export interface TicketScreenProps {
-  api: Pick<MiniappApi, "miniHome" | "miniTicket" | "miniMessages">;
+  api: Pick<MiniappApi, "miniHome" | "miniTicket" | "miniMessages" | "miniSend">;
   ticketId: string;
   onBack(): void;
   checkSession(): boolean;
 }
 
 export function TicketScreen({ api, ticketId, onBack, checkSession }: TicketScreenProps) {
-  const { ticket, history, failed, loading, loadOlder, retry } = useChatSync({ api, ticketId, onBack, checkSession });
+  const { ticket, history, failed, loading, loadOlder, retry, acceptSent, refreshTicket } = useChatSync({ api, ticketId, onBack, checkSession });
 
   return (
     <Stack spacing={2} sx={{ height: "100%", minHeight: 0 }}>
@@ -32,6 +33,7 @@ export function TicketScreen({ api, ticketId, onBack, checkSession }: TicketScre
           </Card>
           {failed && <Alert severity="error" action={<M3Button variant="outlined" color="inherit" size="small" onClick={() => retry()}>Повторить</M3Button>}>Не удалось обновить обращение</Alert>}
           <MessageHistory history={history} loading={loading || failed} onLoadOlder={loadOlder} />
+          <MessageComposer key={ticket.id} api={api} ticket={ticket} ready={history.loaded && !failed && !loading} checkSession={checkSession} onSent={acceptSent} onRefresh={refreshTicket} onBack={onBack} />
         </>
       ) : failed ? <ErrorState title="Не удалось загрузить обращение" onRetry={() => retry()} /> : <LoadingState title="Загрузка обращения…" />}
       <M3Button fullWidth variant="outlined" onClick={onBack}>На главную</M3Button>

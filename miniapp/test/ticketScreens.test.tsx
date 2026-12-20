@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api/errors";
 import type { MiniappApi } from "../src/api/miniapp";
-import type { ClientTicket, HomeResponse } from "../src/api/types";
+import type { ClientMessage, ClientTicket, HomeResponse } from "../src/api/types";
 import { TicketScreen } from "../src/features/tickets/TicketScreen";
 import { CreateTicketScreen } from "../src/features/tickets/CreateTicketScreen";
 
@@ -16,7 +16,7 @@ const home: HomeResponse = { companyName: "Компания", welcome: { text: "
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 function setupTicket(result: ClientTicket = ticket) {
-  const api = { miniHome: vi.fn<MiniappApi["miniHome"]>(async () => home), miniTicket: vi.fn<MiniappApi["miniTicket"]>(async () => result), miniMessages: vi.fn<MiniappApi["miniMessages"]>(async () => ({ ticket: result, items: [], hasOlder: false, hasNewer: false })) };
+  const api = { miniSend: vi.fn<MiniappApi["miniSend"]>(), miniHome: vi.fn<MiniappApi["miniHome"]>(async () => home), miniTicket: vi.fn<MiniappApi["miniTicket"]>(async () => result), miniMessages: vi.fn<MiniappApi["miniMessages"]>(async () => ({ ticket: result, items: [], hasOlder: false, hasNewer: false })) };
   const onBack = vi.fn();
   const checkSession = () => true;
   const view = render(<TicketScreen api={api} ticketId={ticket.id} onBack={onBack} checkSession={checkSession} />);
@@ -77,6 +77,127 @@ describe("Ticket screen", () => {
     act(() => window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(onBack).toHaveBeenCalledOnce());
     expect(screen.queryByText("Ожидаем оператора, можно дополнить обращение")).toBeNull();
+  });
+});
+
+describe("Text message sending", () => {
+  const sent: ClientMessage = { id: "sent", ticketId: ticket.id, seq: 2, sender: "client", text: "Привет", entities: [], attachments: [], createdAt: ticket.createdAt };
+
+  it("sends only on click, prevents double sends and merges POST with subsequent GET", async () => {
+    const { api } = setupTicket();
+    let finish!: (message: ClientMessage) => void;
+    api.miniSend.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const input = await screen.findByRole("textbox", { name: "Сообщение" });
+    fireEvent.change(input, { target: { value: sent.text } });
+    expect(api.miniSend).not.toHaveBeenCalled();
+    const button = screen.getByRole("button", { name: "Отправить" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(api.miniSend).toHaveBeenCalledOnce();
+    await act(async () => finish(sent));
+    expect(await screen.findByText(sent.text)).toBeTruthy();
+    expect((input as HTMLTextAreaElement).value).toBe("");
+    const earlier = { ...sent, id: "earlier", seq: 1, text: "Раньше", sender: "operator" as const };
+    api.miniMessages.mockResolvedValue({ ticket, items: [earlier, sent], hasOlder: false, hasNewer: false });
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(api.miniMessages.mock.calls.at(-1)?.[1]).toEqual({ limit: 30, after: 0 });
+    expect(screen.getAllByText(sent.text)).toHaveLength(1);
+    expect(screen.getByText(earlier.text)).toBeTruthy();
+  });
+
+  it("keeps the original operation after a lost response and retries manually", async () => {
+    const { api } = setupTicket();
+    api.miniSend.mockRejectedValueOnce(new ApiError("NETWORK_ERROR")).mockResolvedValueOnce(sent);
+    const input = await screen.findByRole("textbox", { name: "Сообщение" });
+    fireEvent.change(input, { target: { value: sent.text } });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Отправить" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    const retry = await screen.findByRole("button", { name: "Повторить отправку" });
+    expect((input as HTMLTextAreaElement).value).toBe(sent.text);
+    expect(api.miniSend).toHaveBeenCalledOnce();
+    fireEvent.click(retry);
+    await screen.findByText(sent.text);
+    expect(api.miniSend.mock.calls[1].slice(0, 2)).toEqual(api.miniSend.mock.calls[0].slice(0, 2));
+    expect(api.miniSend.mock.calls[1][2].idempotencyKey).toBe(api.miniSend.mock.calls[0][2].idempotencyKey);
+  });
+
+  it("gives corrected text a new key after a definitive rejection", async () => {
+    const { api } = setupTicket();
+    api.miniSend.mockRejectedValueOnce(new ApiError("VALIDATION_ERROR", 422)).mockResolvedValueOnce(sent);
+    const input = await screen.findByRole("textbox", { name: "Сообщение" });
+    fireEvent.change(input, { target: { value: "Ошибка" } });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Отправить" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    await screen.findByText("Сообщение отклонено. Проверьте и исправьте текст.");
+    fireEvent.change(input, { target: { value: sent.text } });
+    fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    await screen.findByText(sent.text);
+    expect(api.miniSend.mock.calls[1][2].idempotencyKey).not.toBe(api.miniSend.mock.calls[0][2].idempotencyKey);
+  });
+
+  it("checks home and ticket after a stale cycle and requires explicit use of the draft", async () => {
+    const { api } = setupTicket();
+    const reopened = { ...ticket, cycle: 2 };
+    api.miniSend.mockRejectedValueOnce(new ApiError("STALE_CYCLE", 409)).mockResolvedValueOnce(sent);
+    const input = await screen.findByRole("textbox", { name: "Сообщение" });
+    fireEvent.change(input, { target: { value: sent.text } });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Отправить" }) as HTMLButtonElement).disabled).toBe(false));
+    api.miniTicket.mockResolvedValue(reopened);
+    api.miniMessages.mockResolvedValue({ ticket: reopened, items: [], hasOlder: false, hasNewer: false });
+    fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    const keep = await screen.findByRole("button", { name: "Использовать черновик" });
+    await waitFor(() => expect((keep as HTMLButtonElement).disabled).toBe(false));
+    expect(api.miniHome).toHaveBeenCalledTimes(2);
+    expect(api.miniTicket).toHaveBeenCalledTimes(2);
+    expect(api.miniSend).toHaveBeenCalledOnce();
+    fireEvent.click(keep);
+    expect(api.miniSend).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    await screen.findByText(sent.text);
+    expect(api.miniSend.mock.calls[1][1]).toEqual({ cycle: 2, text: sent.text });
+    expect(api.miniSend.mock.calls[1][2].idempotencyKey).not.toBe(api.miniSend.mock.calls[0][2].idempotencyKey);
+  });
+
+  it("honors Retry-After and never sends automatically when the delay expires", async () => {
+    vi.useFakeTimers();
+    const { api } = setupTicket();
+    api.miniSend.mockRejectedValueOnce(new ApiError("BUSY", 503, null, null, 8_000)).mockResolvedValueOnce(sent);
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.change(screen.getByRole("textbox", { name: "Сообщение" }), { target: { value: sent.text } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Отправить" })));
+    const retry = screen.getByRole("button", { name: "Повторить отправку" }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(7_999));
+    expect(retry.disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(retry.disabled).toBe(false);
+    expect(api.miniSend).toHaveBeenCalledOnce();
+    await act(async () => fireEvent.click(retry));
+    expect(api.miniSend).toHaveBeenCalledTimes(2);
+    expect(api.miniSend.mock.calls[0][2].idempotencyKey).toBe(api.miniSend.mock.calls[1][2].idempotencyKey);
+  });
+
+  it("aborts an in-flight send on leaving the ticket", async () => {
+    const { api, view } = setupTicket();
+    let finish!: (message: ClientMessage) => void;
+    api.miniSend.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const input = await screen.findByRole("textbox", { name: "Сообщение" });
+    fireEvent.change(input, { target: { value: sent.text } });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Отправить" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    const signal = api.miniSend.mock.calls[0][2].signal;
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish(sent));
+    expect(api.miniSend).toHaveBeenCalledOnce();
+  });
+
+  it("does not offer sending in a closed ticket", async () => {
+    const { api } = setupTicket({ ...ticket, status: "closed" });
+    await screen.findByText("Обращение закрыто");
+    expect(screen.queryByRole("textbox", { name: "Сообщение" })).toBeNull();
+    expect(api.miniSend).not.toHaveBeenCalled();
   });
 });
 

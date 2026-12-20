@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, recoveryDelay } from "../../api/errors";
 import type { MiniappApi } from "../../api/miniapp";
-import { isRichText, type ClientTicket, type MessagesPage, type MessagesQuery } from "../../api/types";
-import { applyHistoryPage, emptyHistory, type ChatHistory } from "./history";
+import { isRichText, type ClientMessage, type ClientTicket, type MessagesPage, type MessagesQuery } from "../../api/types";
+import { applyHistoryPage, emptyHistory, mergeHistory, type ChatHistory } from "./history";
 
 export interface ChatSyncOptions {
   api: Pick<MiniappApi, "miniHome" | "miniTicket" | "miniMessages">;
@@ -18,6 +18,8 @@ export interface ChatSyncResult {
   loading: boolean;
   loadOlder(): void;
   retry(): void;
+  acceptSent(message: ClientMessage): void;
+  refreshTicket(): void;
 }
 
 const INTERVAL = 4_000;
@@ -26,8 +28,19 @@ const LIMIT = 30;
 function validateTicket(ticket: ClientTicket, ticketId: string) {
   if (typeof ticket?.id !== "string" || ticket.id.toLowerCase() !== ticketId.toLowerCase() ||
       !Number.isInteger(ticket.ticketNumber) || ticket.ticketNumber < 1 ||
+      !Number.isSafeInteger(ticket.cycle) || ticket.cycle < 1 ||
       !["new", "in_progress", "waiting_client", "closed"].includes(ticket.status) ||
       !["l1", "l2"].includes(ticket.level) || typeof ticket.assigned !== "boolean") {
+    throw new ApiError("UNEXPECTED_RESPONSE");
+  }
+}
+
+export function validateMessage(message: ClientMessage, ticketId: string) {
+  if (!isRichText(message) || typeof message.id !== "string" ||
+        typeof message.ticketId !== "string" || message.ticketId.toLowerCase() !== ticketId.toLowerCase() ||
+        !Number.isSafeInteger(message.seq) || message.seq < 1 || !["client", "operator"].includes(message.sender) ||
+        !Array.isArray(message.attachments) || message.attachments.some(file => typeof file?.id !== "string" || typeof file.fileName !== "string") ||
+        typeof message.createdAt !== "string" || !Number.isFinite(Date.parse(message.createdAt))) {
     throw new ApiError("UNEXPECTED_RESPONSE");
   }
 }
@@ -35,14 +48,10 @@ function validateTicket(ticket: ClientTicket, ticketId: string) {
 function validatePage(page: MessagesPage, ticketId: string) {
   validateTicket(page?.ticket, ticketId);
   if (!Array.isArray(page.items) || page.items.length > LIMIT ||
-      typeof page.hasOlder !== "boolean" || typeof page.hasNewer !== "boolean" ||
-      page.items.some(message => !isRichText(message) || typeof message.id !== "string" ||
-        typeof message.ticketId !== "string" || message.ticketId.toLowerCase() !== ticketId.toLowerCase() ||
-        !Number.isSafeInteger(message.seq) || message.seq < 1 || !["client", "operator"].includes(message.sender) ||
-        !Array.isArray(message.attachments) || message.attachments.some(file => typeof file?.id !== "string" || typeof file.fileName !== "string") ||
-        typeof message.createdAt !== "string" || !Number.isFinite(Date.parse(message.createdAt)))) {
+      typeof page.hasOlder !== "boolean" || typeof page.hasNewer !== "boolean") {
     throw new ApiError("UNEXPECTED_RESPONSE");
   }
+  for (const message of page.items) validateMessage(message, ticketId);
 }
 
 export function useChatSync({ api, ticketId, onBack, checkSession }: ChatSyncOptions): ChatSyncResult {
@@ -50,7 +59,7 @@ export function useChatSync({ api, ticketId, onBack, checkSession }: ChatSyncOpt
   const [history, setHistory] = useState(emptyHistory);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
-  const actions = useRef({ loadOlder: () => {}, retry: () => {} });
+  const actions = useRef({ loadOlder: () => {}, retry: () => {}, acceptSent: (_message: ClientMessage) => {}, refreshTicket: () => {} });
 
   useEffect(() => {
     let current = emptyHistory;
@@ -160,6 +169,20 @@ export function useChatSync({ api, ticketId, onBack, checkSession }: ChatSyncOpt
     actions.current = {
       loadOlder: () => { if (!retryOlder) void refresh(true); },
       retry: () => { stopped = false; void refresh(retryOlder); },
+      acceptSent: message => {
+        if (disposed || stopped) return;
+        current = mergeHistory(current, [message]);
+        setHistory(current);
+      },
+      refreshTicket: () => {
+        if (disposed || stopped) return;
+        pending?.abort();
+        pending = null;
+        homeLoaded = false;
+        ticketLoaded = false;
+        retryOlder = false;
+        void refresh();
+      },
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", onFocus);
@@ -179,5 +202,6 @@ export function useChatSync({ api, ticketId, onBack, checkSession }: ChatSyncOpt
     history: matchesTicket ? history : emptyHistory,
     failed, loading,
     loadOlder: () => actions.current.loadOlder(), retry: () => actions.current.retry(),
+    acceptSent: message => actions.current.acceptSent(message), refreshTicket: () => actions.current.refreshTicket(),
   };
 }
