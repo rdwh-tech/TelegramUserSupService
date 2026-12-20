@@ -187,6 +187,7 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Group(func(r chi.Router) {
 			r.Use(h.auth)
 			r.Post("/tickets/{ticketId}/messages", h.send)
+			r.Get("/tickets/{ticketId}/messages", h.history)
 			r.Get("/attachments/{attachmentId}/file", h.download)
 			r.Get("/home", h.read)
 			r.Get("/faq", h.read)

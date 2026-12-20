@@ -13,6 +13,7 @@ import (
 )
 
 var specifications = []string{
+	"miniapp.openapi.yaml",
 	"bot.openapi.yaml",
 	"session.openapi.yaml",
 	"web.openapi.yaml",

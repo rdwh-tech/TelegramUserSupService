@@ -93,6 +93,10 @@ func seed(t *testing.T) (*Service, ClientPrincipal) {
 	}
 	return New(db, token("bot")), p
 }
+
+var TestFixtureForHTTP = opened
+var SignedLaunch = launch
+
 func TestLaunch(t *testing.T) {
 	s, p := seed(t)
 	ctx := context.Background()
@@ -264,5 +268,78 @@ func TestDirect(t *testing.T) {
 	var count int64
 	if e = s.db.Raw("SELECT count(*) FROM ticket_messages m JOIN message_attachments a ON a.message_id=m.id WHERE m.telegram_message_id IS NULL AND a.telegram_file_id IS NULL").Scan(&count).Error; e != nil || count != 1 {
 		t.Fatal(e, count)
+	}
+}
+func TestHistory(t *testing.T) {
+	s, p, ticket := opened(t)
+	ctx := context.Background()
+	id := ticket.ID
+	same := Command{uuid.New(), id, 1}
+	done := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		c := same
+		if i >= 4 {
+			c.Key = uuid.New()
+		}
+		go func() { _, e := s.Send(ctx, p, c, "test", nil); done <- e }()
+	}
+	for i := 0; i < 8; i++ {
+		if e := <-done; e != nil {
+			t.Fatal(e)
+		}
+	}
+	var events int64
+	if e := s.db.Raw("SELECT count(*) FROM outbox_events WHERE routing_key='analytics.message.created'").Scan(&events).Error; e != nil || events != 5 {
+		t.Fatal(e, events)
+	}
+	if e := s.db.Exec(`INSERT INTO ticket_messages(ticket_id,sender_type,content,entities) VALUES(?,'operator','hi','[{"type":"bold","offset":0,"length":2}]')`, id).Error; e != nil {
+		t.Fatal(e)
+	}
+	for _, tc := range []struct {
+		b, a, first  int64
+		n            int
+		older, newer bool
+	}{{0, -1, 5, 2, true, false}, {0, 0, 1, 2, false, true}, {5, -1, 3, 2, true, true}, {0, 4, 5, 2, true, false}, {0, 6, 0, 0, true, false}, {1, -1, 0, 0, false, true}} {
+		h, e := s.History(ctx, p, id, tc.b, tc.a, 2)
+		if e != nil || h.Ticket.ID != id || len(h.Items) != tc.n || h.Older != tc.older || h.Newer != tc.newer {
+			t.Fatal(tc, h, e)
+		}
+		for i, m := range h.Items {
+			if m.Seq != tc.first+int64(i) || m.Seq == 6 && !strings.Contains(string(m.Entities), "bold") {
+				t.Fatal(m)
+			}
+		}
+	}
+}
+func TestAudience(t *testing.T) {
+	s, p := seed(t)
+	ctx := context.Background()
+	user := uuid.New()
+	insert := func(q string, args ...any) {
+		t.Helper()
+		if e := s.db.Exec(q, args...).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+	insert("INSERT INTO users(id,company_id,role,login,password_hash,full_name) VALUES(?,?,'operator_l1','one','x','test')", user, p.CompanyID)
+	for i := 0; i < 3; i++ {
+		id := uuid.New()
+		insert("INSERT INTO broadcast_campaigns(id,company_id,created_by_user_id,message_text,status,completed_at) VALUES(?,?,?,'news','completed','2026-01-01')", id, p.CompanyID, user)
+		if i != 0 {
+			insert("INSERT INTO broadcast_recipients(campaign_id,company_id,client_id,telegram_chat_id) VALUES(?,?,?,123)", id, p.CompanyID, p.ClientID)
+		}
+	}
+	first, e := s.Feed(ctx, p, 1, "")
+	if e != nil || len(first.Items) != 1 || first.Next == nil {
+		t.Fatal(first, e)
+	}
+	second, e := s.Feed(ctx, p, 1, *first.Next)
+	if e != nil || len(second.Items) != 1 || second.Next != nil || second.Items[0].ID == first.Items[0].ID {
+		t.Fatal(second, e)
+	}
+	insert("INSERT INTO company_faqs(company_id,question,answer,is_active) VALUES(?,'x','hide',false),(?,'y','show',true)", p.CompanyID, p.CompanyID)
+	rows, e := s.FAQ(ctx, p)
+	if e != nil || len(rows) != 1 || rows[0].Answer.Text != "show" {
+		t.Fatal(rows, e)
 	}
 }

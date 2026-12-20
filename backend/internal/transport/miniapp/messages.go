@@ -112,3 +112,34 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	_, _ = io.Copy(w, file)
 }
+func cursors(r *http.Request) (int64, int64, error) {
+	q := r.URL.Query()
+	if q.Has("before") && q.Has("after") {
+		return 0, 0, api.Invalid
+	}
+	if q.Has("before") {
+		v, e := strconv.ParseInt(q.Get("before"), 10, 64)
+		if e != nil || v < 1 {
+			return 0, 0, api.Invalid
+		}
+		return v, -1, nil
+	}
+	if q.Has("after") {
+		v, e := strconv.ParseInt(q.Get("after"), 10, 64)
+		if e != nil || v < 0 {
+			return 0, 0, api.Invalid
+		}
+		return 0, v, nil
+	}
+	return 0, -1, nil
+}
+func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
+	limit, e := page(r)
+	before, after, err := cursors(r)
+	if e != nil || err != nil {
+		respond(w, r, 0, nil, api.Invalid)
+		return
+	}
+	out, e := h.service.History(r.Context(), principal(r), ticketID(r), before, after, limit)
+	respond(w, r, 200, out, e)
+}
