@@ -98,6 +98,7 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.api = Mock()
         self.api.get_config = AsyncMock(return_value={})
         self.api.get_faq = AsyncMock(return_value=[])
+        self.api.get_client_context = AsyncMock(return_value={"active_ticket": None, "pending_rating": {"ticket_id": TICKET_ID, "ticket_number": 1042}})
         self.api.download_attachment = AsyncMock(
             return_value=(b"example PDF", "instruction.pdf", "application/pdf")
         )
@@ -250,10 +251,11 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.bot.send_message.assert_awaited_once()
         self.context.clear.assert_awaited_once()
         self.context.set_state.assert_awaited_once_with(BotState.CSAT_RATING)
-        self.context.update_data.assert_awaited_once_with(
+        self.context.update_data.assert_any_await(
             pending_rating_ticket_id=TICKET_ID,
             pending_rating_ticket_number=1042,
         )
+        self.context.update_data.assert_any_await(rating_prompt={"message_id": 101, "ticket_id": TICKET_ID})
 
     async def test_repeated_delivery_same_event_id_has_no_extra_effect(self):
         first, _ = await self.process_fixture("bot_ticket_taken.json")
