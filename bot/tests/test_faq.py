@@ -33,8 +33,8 @@ class FaqHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         self.api = Mock()
         self.api.get_faq = AsyncMock(return_value=self.items)
-        self.api.get_welcome_message = AsyncMock(
-            return_value="Приветствие компании"
+        self.api.get_welcome_content = AsyncMock(
+            return_value=("Приветствие компании", [])
         )
 
         self.callback = Mock()

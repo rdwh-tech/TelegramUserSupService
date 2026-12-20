@@ -19,6 +19,8 @@ from bot.keyboards.faq import (
 )
 from bot.keyboards.main_menu import main_menu_keyboard
 from bot.services.api_client import ApiClient, ApiError
+from bot.services.formatted_delivery import deliver_text
+from bot.services.miniapp import with_miniapp
 from bot.states import BotState
 
 router = Router(name="faq")
@@ -113,8 +115,9 @@ async def faq_question(
         return
 
     await state.set_state(BotState.FAQ_ANSWER)
-    await callback.message.edit_text(
-        str(item["answer"]),
+    await deliver_text(
+        callback.message.edit_text, str(item["answer"]), item.get("entities") or [],
+        continuation=callback.message.answer,
         reply_markup=faq_answer_keyboard(),
     )
 
@@ -123,6 +126,7 @@ async def faq_back_to_main(
     callback: CallbackQuery,
     state: FSMContext,
     api_client: ApiClient,
+    miniapp=None,
 ) -> None:
     await callback.answer()
 
@@ -130,14 +134,17 @@ async def faq_back_to_main(
         return
 
     try:
-        welcome = await api_client.get_welcome_message()
+        welcome, entities = await api_client.get_welcome_content()
+        if miniapp and not (await api_client.get_client_context(callback.from_user.id)).get("client_id"):
+            miniapp = None
     except ApiError:
         logger.exception("Failed to load welcome message")
         await callback.message.answer(texts.ERR_SERVICE_UNAVAILABLE)
         return
 
     await state.set_state(BotState.MAIN_MENU)
-    await callback.message.edit_text(
-        welcome or texts.WELCOME_DEFAULT,
-        reply_markup=main_menu_keyboard(),
+    await deliver_text(
+        callback.message.edit_text, welcome or texts.WELCOME_DEFAULT, entities if welcome else [],
+        continuation=callback.message.answer,
+        reply_markup=with_miniapp(miniapp, main_menu_keyboard()),
     )
