@@ -98,3 +98,9 @@ export interface DownloadedFile {
   blob: Blob;
   contentDisposition: string | null;
 }
+
+export function isRichText(value: unknown): value is RichText {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<RichText>;
+  return typeof candidate.text === "string" && Array.isArray(candidate.entities);
+}

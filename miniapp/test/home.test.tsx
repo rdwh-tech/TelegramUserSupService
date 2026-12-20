@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api/errors";
+import type { MiniappApi } from "../src/api/miniapp";
 import type { ClientTicket, HomeResponse } from "../src/api/types";
 import { HomeScreen } from "../src/features/home/HomeScreen";
 
@@ -12,7 +13,7 @@ const activeTicket: ClientTicket = {
 const lastClosed: ClientTicket = { ...activeTicket, id: "00000004-0000-4000-8000-000000000002", ticketNumber: 1041, status: "closed", canRate: true };
 const home: HomeResponse = { companyName: "Компания", welcome: { text: "Добро пожаловать", entities: [] }, active: null, lastClosed: null, pendingRatingId: null };
 
-function setup(miniHome = vi.fn(async () => home)) {
+function setup(miniHome = vi.fn<MiniappApi["miniHome"]>(async () => home)) {
   const props = { api: { miniHome }, onOpenTicket: vi.fn(), onOpenHelp: vi.fn(), onOpenNews: vi.fn(), onCreate: vi.fn() };
   render(<HomeScreen {...props} />);
   return props;
@@ -84,5 +85,40 @@ describe("Home screen", () => {
     expect(screen.getByRole("alert")).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(miniHome).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Home refresh lifecycle", () => {
+  it("pauses while hidden, refreshes immediately on return, and ignores a late aborted response", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    let resolve!: (value: HomeResponse) => void;
+    const miniHome = vi.fn<MiniappApi["miniHome"]>(async () => home);
+    miniHome.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const props = setup(miniHome);
+    const signal = props.api.miniHome.mock.calls[0][0]?.signal;
+    visibility.mockReturnValue(true);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(signal?.aborted).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(miniHome).toHaveBeenCalledOnce();
+    visibility.mockReturnValue(false);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(miniHome).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Компания")).toBeTruthy();
+    await act(async () => { resolve({ ...home, companyName: "Устаревший ответ" }); });
+    expect(screen.queryByText("Устаревший ответ")).toBeNull();
+  });
+
+  it("honors Retry-After even when focus returns early", async () => {
+    vi.useFakeTimers();
+    const miniHome = vi.fn(async () => home).mockRejectedValueOnce(new ApiError("SERVICE_UNAVAILABLE", 503, null, null, 8000));
+    setup(miniHome);
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(7999); });
+    expect(miniHome).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(miniHome).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Компания")).toBeTruthy();
   });
 });
