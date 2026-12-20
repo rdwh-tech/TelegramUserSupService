@@ -22,7 +22,7 @@ PERIOD = {"from": "2026-12-08T09:00:00Z", "to": "2026-12-08T12:00:00Z"}
 
 
 def app_with_test_session(
-    *, dsn: str | None = None, role: str | None = "admin", max_period_days: int = 366,
+    *, dsn: str | None = None, role: str | None = "admin", max_period_days: int = 366, company: UUID = COMPANY,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
@@ -40,7 +40,7 @@ def app_with_test_session(
     async def test_session(request: Request, call_next):
         request.state.request_id = REQUEST_ID
         if role is not None:
-            request.state.company_id = COMPANY
+            request.state.company_id = company
             request.state.role = role
         return await call_next(request)
 
