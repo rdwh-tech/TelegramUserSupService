@@ -76,6 +76,7 @@ class BotEventHandler:
                 redis=self.redis,
                 company_id=event.company_id,
                 payload=event.payload,
+                event_id=event.event_id,
             )
             return
 
@@ -106,6 +107,7 @@ class BotEventHandler:
                 bot=self.bot,
                 api=self.api,
                 payload=event.payload,
+                event_id=event.event_id,
                 chat_id=chat_id,
                 redis=self.redis,
                 company_id=event.company_id,

@@ -135,6 +135,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             bot=self.bot,
             api=api,
             payload=event.payload,
+            event_id=event.event_id,
             chat_id=123,
             redis=redis,
             company_id=event.company_id,
@@ -253,6 +254,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             redis=redis,
             company_id=event.company_id,
             payload=event.payload,
+            event_id=event.event_id,
         )
         self.fsm.get_context.assert_not_called()
 

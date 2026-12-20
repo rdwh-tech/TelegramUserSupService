@@ -10,6 +10,7 @@ from bot import texts
 from bot.keyboards.csat import csat_keyboard
 from bot.keyboards.main_menu import main_menu_keyboard
 from bot.services.api_client import ApiClient, ApiError
+from bot.services.formatted_delivery import deliver_text
 from bot.states import BotState
 
 router = Router(name="commands")
@@ -31,6 +32,7 @@ async def handle_start(
             telegram_chat_id=message.chat.id,
             username=user.username,
             full_name=user.full_name,
+            first_name=user.first_name,
         )
 
         context = await api_client.get_client_context(user.id)
@@ -38,7 +40,7 @@ async def handle_start(
         pending = context.get("pending_rating")
 
         if not active and not pending:
-            welcome = await api_client.get_welcome_message()
+            welcome, entities = await api_client.get_welcome_content()
 
     except ApiError:
         logger.exception("Failed to restore client context")
@@ -69,8 +71,8 @@ async def handle_start(
         return
 
     await state.set_state(BotState.MAIN_MENU)
-    await message.answer(
-        welcome or texts.WELCOME_DEFAULT,
+    await deliver_text(
+        message.answer, welcome or texts.WELCOME_DEFAULT, entities if welcome else [],
         reply_markup=main_menu_keyboard(),
     )
 

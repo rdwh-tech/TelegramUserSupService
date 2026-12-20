@@ -2,11 +2,12 @@ import asyncio
 import logging
 from uuid import UUID
 
+from .formatted_delivery import PartLedger, text_parts
+
 logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 500
 LEDGER_TTL_SECONDS = 7 * 24 * 60 * 60
-MAX_TEXT_LENGTH = 4096
 SEND_DELAY_SECONDS = 0.05
 
 
@@ -60,11 +61,6 @@ def _validate_page(page: dict) -> tuple[list[tuple[str, int]], str | None]:
     return recipients, cursor
 
 
-def _chunks(text: str):
-    for start in range(0, len(text), MAX_TEXT_LENGTH):
-        yield text[start : start + MAX_TEXT_LENGTH]
-
-
 async def send_broadcast(
     *,
     bot: object,
@@ -73,6 +69,7 @@ async def send_broadcast(
     company_id: str,
     payload: dict,
     delay_seconds: float = SEND_DELAY_SECONDS,
+    event_id: str | None = None,
 ) -> None:
     from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
@@ -84,6 +81,7 @@ async def send_broadcast(
         logger.info("Ignoring already-completed broadcast campaign %s", campaign_id)
         return
 
+    parts = text_parts(message_text, payload.get("entities") or [])
     cursor = None
     seen_cursors = {None}
     while True:
@@ -98,8 +96,9 @@ async def send_broadcast(
             if await redis.hget(key, client_id) in (b"sent", "sent", b"failed", "failed"):
                 continue
             try:
-                for chunk in _chunks(message_text):
-                    await bot.send_message(chat_id, chunk)
+                ledger = PartLedger(redis, f"bot:parts:{company_id}:{event_id or campaign_id}:{client_id}", LEDGER_TTL_SECONDS)
+                for index, part in enumerate(parts):
+                    await ledger.deliver(index, bot.send_message, chat_id, part.text, entities=part.entities)
                     if delay_seconds > 0:
                         await asyncio.sleep(delay_seconds)
             except (TelegramForbiddenError, TelegramBadRequest):

@@ -25,6 +25,7 @@ class TicketHandlerTests(unittest.IsolatedAsyncioTestCase):
             id=123,
             username="test_user",
             full_name="Test User",
+            first_name="Test",
         )
 
         self.message = Mock(spec=Message)
@@ -125,6 +126,7 @@ class TicketHandlerTests(unittest.IsolatedAsyncioTestCase):
             telegram_chat_id=456,
             telegram_username="test_user",
             telegram_full_name="Test User",
+            first_name="Test",
             idempotency_key="test-key",
         )
 

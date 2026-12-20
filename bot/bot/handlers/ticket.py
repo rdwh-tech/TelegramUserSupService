@@ -146,6 +146,7 @@ async def confirm_ticket(
             telegram_chat_id=callback.message.chat.id,
             telegram_username=user.username,
             telegram_full_name=user.full_name,
+            first_name=user.first_name,
             idempotency_key=key,
         )
     except ActiveTicketExistsError:
