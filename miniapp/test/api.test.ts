@@ -43,6 +43,13 @@ describe("Mini App API", () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  it("ends the session with start instructions if the bot requires registration", async () => {
+    const { api, fetcher, clear } = setup();
+    fetcher.mockResolvedValueOnce(Response.json({ error: { code: "BOT_START_REQUIRED", message: "Start required", details: null, request_id: uuid } }, { status: 403 }));
+    await expect(api.miniTicket(uuid)).rejects.toMatchObject({ status: 403, code: "BOT_START_REQUIRED" });
+    expect(clear).toHaveBeenCalledWith("BOT_START_REQUIRED");
+  });
+
   it("passes opaque cursors through and retrieves binary responses", async () => {
     const { api, fetcher } = setup();
     await api.miniNews({ cursor: "abc+/=", limit: 30 });

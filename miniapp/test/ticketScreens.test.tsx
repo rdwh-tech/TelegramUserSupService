@@ -47,6 +47,28 @@ describe("Ticket screen", () => {
     expect(await screen.findByText("Ожидаем старшего специалиста")).toBeTruthy();
   });
 
+  it("pauses ticket polling in the background and refreshes on return", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      const { api, view } = setupTicket();
+      await act(async () => { await Promise.resolve(); });
+      expect(api.miniTicket).toHaveBeenCalledOnce();
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+      expect(api.miniTicket).toHaveBeenCalledTimes(2);
+      hidden.mockReturnValue(true);
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+      expect(api.miniTicket).toHaveBeenCalledTimes(2);
+      hidden.mockReturnValue(false);
+      await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+      expect(api.miniTicket).toHaveBeenCalledTimes(3);
+      view.unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+      expect(api.miniTicket).toHaveBeenCalledTimes(3);
+    } finally { hidden.mockRestore(); }
+  });
+
   it("returns home without displaying previously loaded data after access is denied", async () => {
     const { api, onBack } = setupTicket();
     await screen.findByText("Ожидаем оператора, можно дополнить обращение");
@@ -86,6 +108,26 @@ describe("Ticket creation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
     await waitFor(() => expect(onOpenTicket).toHaveBeenCalledWith(ticket.id));
     expect(api.miniCreate.mock.calls[0][0].idempotencyKey).toBe(api.miniCreate.mock.calls[1][0].idempotencyKey);
+  });
+
+  it("returns to current home if the conflicting ticket is already closed", async () => {
+    const { api, onBack, onOpenTicket } = setupCreate();
+    api.miniCreate.mockRejectedValue(new ApiError("CLIENT_ACTIVE_TICKET_EXISTS", 409));
+    fireEvent.click(screen.getByRole("button", { name: "Создать обращение" }));
+    await waitFor(() => expect(onBack).toHaveBeenCalledOnce());
+    expect(onOpenTicket).not.toHaveBeenCalled();
+  });
+
+  it("retries home, not creation, when conflict recovery fails", async () => {
+    const { api, onOpenTicket } = setupCreate();
+    api.miniCreate.mockRejectedValue(new ApiError("CLIENT_ACTIVE_TICKET_EXISTS", 409));
+    api.miniHome.mockRejectedValueOnce(new ApiError("NETWORK_ERROR"));
+    api.miniHome.mockResolvedValue({ ...home, active: ticket });
+    fireEvent.click(screen.getByRole("button", { name: "Создать обращение" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
+    await waitFor(() => expect(onOpenTicket).toHaveBeenCalledWith(ticket.id));
+    expect(api.miniCreate).toHaveBeenCalledOnce();
+    expect(api.miniHome).toHaveBeenCalledTimes(2);
   });
 
   it("recovers an existing active ticket from home after conflict", async () => {
