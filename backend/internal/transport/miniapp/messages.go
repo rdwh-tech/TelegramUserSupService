@@ -106,7 +106,7 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 		respond(w, r, 0, nil, e)
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
