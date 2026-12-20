@@ -1,3 +1,4 @@
+import { StaffDispatch } from "~/components/dispatch/AdminDispatch";
 // app/routes/admin.staff.tsx
 import React, { useState } from "react";
 import {
@@ -119,6 +120,8 @@ export default function AdminStaffRoute() {
             Не удалось загрузить реестр сотрудников компании.
           </Alert>
         )}
+
+        <StaffDispatch staff={staff} />
 
         {/* Таблица сотрудников */}
         <StaffTable

@@ -1,3 +1,4 @@
+import { ModeControl } from "~/components/dispatch/AdminDispatch";
 // app/routes/admin.settings.tsx
 import React, { useState } from "react";
 import {
@@ -56,6 +57,8 @@ export default function AdminSettingsRoute() {
             </Typography>
           </div>
         </Stack>
+
+        <ModeControl />
 
         {/* Контейнер настроек с 5 независимыми вкладками (TUSS-FE-25..29) */}
         <Card
