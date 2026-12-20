@@ -1,4 +1,5 @@
 // app/components/tickets/TicketQueueTable.tsx
+import {useDispatchDesk} from "~/context/DispatchContext";
 import React, { useState } from "react";
 import { Link } from "react-router";
 import {
@@ -51,6 +52,7 @@ export const TicketQueueTable: React.FC<TicketQueueTableProps> = ({
   emptySubtitle,
   emptyIcon = "inbox",
 }) => {
+  const automatic = useDispatchDesk()?.settings?.mode === "auto";
   const [viewMode, setViewMode] = useState<"cards" | "table">(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("tuss_queue_view_mode");
@@ -454,7 +456,7 @@ export const TicketQueueTable: React.FC<TicketQueueTableProps> = ({
                       <TableCell align="right">
                         {isAdminAudit ? (
                           <Chip
-                            label="Только аудит"
+                            label={ticket.reserved ? "Предложен" : automatic ? "Автораспределение" : "Только аудит"}
                             size="small"
                             variant="outlined"
                             sx={{ fontWeight: 600 }}

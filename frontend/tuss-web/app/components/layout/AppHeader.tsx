@@ -1,4 +1,5 @@
 // app/components/layout/AppHeader.tsx
+import {AvailabilityMenu} from "~/components/dispatch/AvailabilityMenu";
 import React from "react";
 import {
   Box,
@@ -239,6 +240,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
       {/* Правая часть: переключатель тем M3, статус сети, профиль пользователя и выход */}
       <Stack direction="row" spacing={{ xs: 1, sm: 2 }} sx={{ alignItems: "center" }}>
         {/* Переключатель темы и палитры Material 3 */}
+        <AvailabilityMenu />
         <ThemeSwitcherMenu />
 
         {/* Индикатор сетевого соединения / WebSocket (FR-WEB-29, SRS 4.1.2, TUSS-FE-31) */}

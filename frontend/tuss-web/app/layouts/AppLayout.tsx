@@ -1,4 +1,5 @@
 // app/layouts/AppLayout.tsx
+import {DispatchProvider} from "~/context/DispatchContext";
 import React, { useState, useEffect } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { Box, Typography, CircularProgress } from "@mui/material";
@@ -50,7 +51,8 @@ export default function AppLayout() {
     return null; // Ждем редиректа в useEffect
   }
 
-  return (
+  const scope = user.companyId + ":" + user.id + ":" + user.role;
+  const layout = (
     <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column", backgroundColor: "background.default" }}>
       {/* 1. Верхняя панель (Header) */}
       <AppHeader
@@ -83,4 +85,7 @@ export default function AppLayout() {
       </Box>
     </Box>
   );
+  return user.companyId && user.role !== "unassigned_operator"
+    ? <DispatchProvider scope={scope} key={scope} operator={user.role !== "admin"}>{layout}</DispatchProvider>
+    : layout;
 }

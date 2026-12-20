@@ -1,3 +1,4 @@
+import {useDispatchDesk} from "~/context/DispatchContext";
 import React from "react";
 import { Link } from "react-router";
 import {
@@ -104,6 +105,7 @@ export const TicketQueueCard: React.FC<TicketQueueCardProps> = ({
   isTaking,
   onTakeTicket,
 }) => {
+  const automatic = useDispatchDesk()?.settings?.mode === "auto";
   const clientInitials = ticket.client.fullName
     ? ticket.client.fullName
         .split(" ")
@@ -375,7 +377,7 @@ export const TicketQueueCard: React.FC<TicketQueueCardProps> = ({
         {isAdminAudit ? (
           <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexShrink: 0 }}>
             <Chip
-              label="Только аудит"
+              label={ticket.reserved ? "Предложен" : automatic ? "Автораспределение" : "Только аудит"}
               size="small"
               variant="outlined"
               sx={{ fontWeight: 600, fontSize: "0.75rem", height: 24 }}
