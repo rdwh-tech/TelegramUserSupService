@@ -81,9 +81,10 @@ function TestConsumer() {
               message: {
                 id: "msg-ws-1",
                 ticketId: "t-ws-100",
-                senderType: "client",
-                senderName: "Иван Иванов",
-                text: "Помогите с заказом",
+                senderType: "operator",
+                senderName: "Оператор",
+                text: "👋 Привет",
+                entities: [{ type: "bold", offset: 3, length: 6 }],
                 isDelivered: true,
                 createdAt: new Date().toISOString(),
               },
@@ -206,6 +207,7 @@ describe("WebSocketContext & Real-Time Sync (TUSS-FE-30, TUSS-FE-31)", () => {
       "messages",
     ]);
     expect(messages).toHaveLength(1);
-    expect(messages?.[0].text).toBe("Помогите с заказом");
+    expect(messages?.[0].text).toBe("👋 Привет");
+    expect(messages?.[0].entities).toEqual([{ type: "bold", offset: 3, length: 6 }]);
   });
 });

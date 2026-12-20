@@ -41,6 +41,7 @@ export default function TicketDetailsRoute() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
+  const [reload, setReload] = useState(0);
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [messages, setMessages] = useState<ExtendedMessage[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -73,6 +74,9 @@ export default function TicketDetailsRoute() {
     if (!id) return;
     let isMounted = true;
     setIsLoading(true);
+    setErrorMessage(null);
+    setTicket(null);
+    setMessages([]);
 
     Promise.allSettled([ticketsApi.getTicketById(id), ticketsApi.getMessages(id)])
       .then(([ticketRes, messagesRes]) => {
@@ -103,7 +107,7 @@ export default function TicketDetailsRoute() {
     return () => {
       isMounted = false;
     };
-  }, [id]);
+  }, [id, reload]);
 
   const { service } = useWebSocket();
   useEffect(() => {
@@ -161,6 +165,7 @@ export default function TicketDetailsRoute() {
       setMessages((prev) =>
         prev.map((m) => (m.id === tempId ? { ...m, deliveryStatus: "failed" } : m))
       );
+      if ([403, 404].includes(err?.response?.status)) setReload(n => n + 1);
       throw err;
     } finally {
       setIsSending(false);
@@ -375,6 +380,7 @@ export default function TicketDetailsRoute() {
 
               {/* Форма набора сообщения и вложений */}
               <MessageComposer key={id} ticketId={id}
+                refreshTicket={() => setReload(n => n + 1)}
                 onSendMessage={handleSendMessage}
                 disabled={isReadOnly}
                 isSending={isSending}

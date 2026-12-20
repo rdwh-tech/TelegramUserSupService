@@ -1,12 +1,24 @@
 import { type Format } from "~/components/shared/RichText";
-import { FormatTools, unresolved } from "~/components/shared/FormatTools";
+import { FormatTools, escapeText, unresolved } from "~/components/shared/FormatTools";
 // app/components/chat/MessageComposer.tsx
 import React, { useState, useRef } from "react";
-import { Box, TextField, IconButton, Stack, Chip, Tooltip, Alert, CircularProgress } from "@mui/material";
+import { TemplatePicker } from "./TemplatePicker";
+import {
+  Button,
+  Box,
+  TextField,
+  IconButton,
+  Stack,
+  Chip,
+  Tooltip,
+  Alert,
+  CircularProgress,
+} from "@mui/material";
 import { M3Icon } from "~/components/ui/M3Icon";
 
 export interface MessageComposerProps {
   ticketId?: string;
+  refreshTicket?: () => void;
   onSendMessage: (text: string, files: File[], format?: Format) => Promise<void>;
   disabled?: boolean;
   isSending?: boolean;
@@ -18,6 +30,7 @@ const ALLOWED_EXTENSIONS = ".jpg,.jpeg,.png,.webp,.pdf,.docx,.txt,.zip";
 
 export const MessageComposer: React.FC<MessageComposerProps> = ({
   ticketId,
+  refreshTicket,
   onSendMessage,
   disabled = false,
   isSending = false,
@@ -31,6 +44,21 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [selection, select] = useState<[number, number]>();
+  function insert(source: string, missing: string[]) {
+    if (!selection) return;
+    const [start, end] = selection;
+    const convert = (part: string) => (format === "plain" ? escapeText(part) : part);
+    const before = convert(text.slice(0, start));
+    setText(before + source + convert(text.slice(end)));
+    setFormat("md1");
+    const token = missing.length ? "{{" + missing[0] + "}}" : "";
+    const offset = before.length + (token ? source.indexOf(token) : source.length);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(offset, offset + token.length);
+    });
+  }
   const canSend =
     Array.from(text).length <= 4000 &&
     !(format === "md1" && unresolved(text)) &&
@@ -116,13 +144,34 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     >
       {!disabled && !isSending && (
         <Box sx={{ mb: 1 }}>
+          {ticketId && (
+            <Button
+              size="small"
+              onClick={() =>
+                select([
+                  input.current?.selectionStart ?? text.length,
+                  input.current?.selectionEnd ?? text.length,
+                ])
+              }
+            >
+              Шаблоны
+            </Button>
+          )}
+          {ticketId && selection && (
+            <TemplatePicker
+              ticketId={ticketId}
+              close={() => select(undefined)}
+              insert={insert}
+              refresh={refreshTicket}
+            />
+          )}
           <FormatTools
             input={input}
             value={text}
             change={setText}
             target="message"
             format={format}
-            setFormat={setFormat}
+            setFormat={format === "md1" && unresolved(text) ? undefined : setFormat}
           />
         </Box>
       )}
