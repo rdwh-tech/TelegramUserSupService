@@ -57,6 +57,7 @@ export function App() {
     if (mainRef.current) mainRef.current.scrollTop = 0;
   }, [screen, route?.ticketId]);
 
+  const checkSession = useCallback(() => Boolean(session.getAccessToken()), []);
   const sessionState = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const companyId = route?.companyId;
   const initData = examplesEnabled ? "local-example" : webApp?.initData;
@@ -107,7 +108,7 @@ export function App() {
           ) : sessionState.status !== "ready" ? (
             <LoadingState title="Подключаемся к поддержке…" />
           ) : route.ticketId ? (
-            <TicketScreen key={route.ticketId} api={miniappApi} ticketId={route.ticketId} onBack={openHome} />
+            <TicketScreen key={route.ticketId} api={miniappApi} ticketId={route.ticketId} onBack={openHome} checkSession={checkSession} />
           ) : screen === "help" ? (
             <FaqScreen api={miniappApi} onBack={openHome} />
           ) : screen === "news" ? (

@@ -23,3 +23,22 @@ describe("Local ticket examples", () => {
     await expect(api.miniTicket(crypto.randomUUID())).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
   });
 });
+
+it("serves exclusive history pages and preserves the true ticket snapshot", async () => {
+  vi.stubEnv("VITE_MINIAPP_EXAMPLE_SCENARIO", "chat-history");
+  const { exampleFetch } = await import("../src/api/examples");
+  const api = createMiniappApi(createTransport({ getAccessToken: () => "example", getSignal: () => new AbortController().signal, clear: () => {} }, exampleFetch));
+  const id = (await api.miniHome()).active!.id;
+  const latest = await api.miniMessages(id);
+  expect(latest.items).toHaveLength(30);
+  expect(latest).toMatchObject({ hasOlder: true, hasNewer: false });
+  const older = await api.miniMessages(id, { before: latest.items[0].seq, limit: 2 });
+  expect(older.items.map(item => item.seq)).toEqual([7, 9]);
+  const newer = await api.miniMessages(id, { after: 9, limit: 1 });
+  expect(newer.items.map(item => item.seq)).toEqual([11]);
+  expect(newer.hasNewer).toBe(true);
+  const empty = await api.miniMessages(id, { after: latest.items.at(-1)!.seq });
+  expect(empty).toMatchObject({ items: [], hasNewer: false });
+  expect((await api.miniMessages(closedId)).ticket.status).toBe("closed");
+  await expect(api.miniMessages(crypto.randomUUID())).rejects.toMatchObject({ status: 404 });
+});

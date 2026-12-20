@@ -117,7 +117,7 @@ export function HomeScreen({ api, onOpenTicket, onOpenHelp, onOpenNews, onCreate
         if (error instanceof ApiError && error.status === 404) {
           setData(null);
           stopped = true;
-        } else if (!(error instanceof ApiError) || error.status === 429 || error.status === 503 || error.status === 0) {
+        } else if (!(error instanceof ApiError) || error.status === 429 || error.status === 503 || error.status === 0 || error.code === "UNEXPECTED_RESPONSE") {
           const delay = recoveryDelay(error, failures++);
           retryAt = Date.now() + delay;
           schedule(delay);

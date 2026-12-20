@@ -65,7 +65,21 @@ export const exampleFetch: typeof fetch = async (input, init) => {
   }
   if (path.endsWith("/messages")) {
     const id = path.split("/")[2];
-    if (method === "GET") return Response.json({ ticket: { ...ticket, id }, items: [{ ...message, ticketId: id }], hasOlder: false, hasNewer: false });
+    if (method === "GET") {
+      const snapshot = active?.id === id.toLowerCase() ? active : exampleScenario !== "empty" && closed.id === id.toLowerCase() ? closed : null;
+      if (!snapshot) return Response.json({ error: { code: "NOT_FOUND", message: "Not found", details: null, request_id: new Headers(init?.headers).get("X-Request-Id") } }, { status: 404 });
+      const records: ClientMessage[] = snapshot.id === ticket.id && exampleScenario === "chat-history"
+        ? Array.from({ length: 35 }, (_, index) => ({ ...message, id: `00000005-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, seq: index * 2 + 1, sender: index % 2 ? "client" : "operator", text: `Сообщение ${index + 1}`, entities: [] }))
+        : snapshot.status === "new" ? [] : [{ ...message, ticketId: snapshot.id }];
+      const before = url.searchParams.has("before") ? Number(url.searchParams.get("before")) : null;
+      const after = url.searchParams.has("after") ? Number(url.searchParams.get("after")) : null;
+      const limit = Number(url.searchParams.get("limit") ?? 30);
+      const matching = records.filter(record => (before === null || record.seq < before) && (after === null || record.seq > after));
+      const items = after === null ? matching.slice(-limit) : matching.slice(0, limit);
+      const first = items[0]?.seq ?? before ?? after ?? 0;
+      const last = items.at(-1)?.seq ?? after ?? before ?? 0;
+      return Response.json({ ticket: snapshot, items, hasOlder: records.some(record => record.seq < first), hasNewer: records.some(record => record.seq > last) });
+    }
     const data = init?.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(String(init?.body));
     return Response.json({ ...message, id: crypto.randomUUID(), ticketId: id, sender: "client", seq: 2, text: data.text ?? "", entities: [] }, { status: 201 });
   }
