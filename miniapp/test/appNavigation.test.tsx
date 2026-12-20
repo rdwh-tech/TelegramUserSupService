@@ -6,12 +6,12 @@ import type { ClientTicket, HomeResponse } from "../src/api/types";
 
 const companyId = "a0b1c2d3-0123-4567-89ab-cdef01234567";
 const ticketId = "00000004-0000-4000-8000-000000000001";
-const { miniHome, miniFAQ, miniNews, miniCreate, miniTicket, miniMessages } = vi.hoisted(() => ({ miniHome: vi.fn(), miniFAQ: vi.fn(), miniNews: vi.fn(), miniCreate: vi.fn(), miniTicket: vi.fn(), miniMessages: vi.fn() }));
+const { miniHome, miniFAQ, miniNews, miniCreate, miniTicket, miniMessages, miniSend } = vi.hoisted(() => ({ miniHome: vi.fn(), miniFAQ: vi.fn(), miniNews: vi.fn(), miniCreate: vi.fn(), miniTicket: vi.fn(), miniMessages: vi.fn(), miniSend: vi.fn() }));
 vi.mock("../src/app/client", () => {
   const snapshot = { status: "ready" };
   return {
     examplesEnabled: false,
-    miniappApi: { miniHome, miniFAQ, miniNews, miniCreate, miniTicket, miniMessages },
+    miniappApi: { miniHome, miniFAQ, miniNews, miniCreate, miniTicket, miniMessages, miniSend },
     session: { getSnapshot: () => snapshot, subscribe: () => () => {}, start: vi.fn(), getAccessToken: () => "test-token", clear: vi.fn() },
   };
 });
@@ -64,6 +64,7 @@ describe("Mini App screen navigation", () => {
     expect(await screen.findByText("Оператор подключён")).toBeTruthy();
     expect(miniTicket).toHaveBeenCalledWith(ticketId, expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(miniCreate).not.toHaveBeenCalled();
+    expect(miniSend).not.toHaveBeenCalled();
   });
 
   it("opens the creation confirmation without sending a mutation", async () => {

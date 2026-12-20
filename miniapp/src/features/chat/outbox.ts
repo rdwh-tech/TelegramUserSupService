@@ -7,9 +7,11 @@ export interface TextOperation {
 }
 
 export function isValidMessageText(text: string): boolean {
-  throw new Error("Not implemented");
+  const length = Array.from(text).length;
+  return length >= 1 && length <= 4000;
 }
 
 export function createTextOperation(ticketId: string, cycle: number, text: string): TextOperation {
-  throw new Error("Not implemented");
+  if (!isValidMessageText(text)) throw new Error("Invalid message text");
+  return { idempotencyKey: crypto.randomUUID(), ticketId, cycle, text, state: "sending" };
 }

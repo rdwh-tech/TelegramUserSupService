@@ -23,6 +23,7 @@ const news: Announcement[] = [
 const exampleScenario = import.meta.env.VITE_MINIAPP_EXAMPLE_SCENARIO;
 let active = exampleScenario === "empty" || exampleScenario === "no-ticket" ? null : ticket;
 const creations = new Map<string, ClientTicket>();
+const sentMessages = new Map<string, { message: ClientMessage; payload: string }>();
 
 export const exampleFetch: typeof fetch = async (input, init) => {
   init?.signal?.throwIfAborted();
@@ -65,12 +66,13 @@ export const exampleFetch: typeof fetch = async (input, init) => {
   }
   if (path.endsWith("/messages")) {
     const id = path.split("/")[2];
-    if (method === "GET") {
-      const snapshot = active?.id === id.toLowerCase() ? active : exampleScenario !== "empty" && closed.id === id.toLowerCase() ? closed : null;
-      if (!snapshot) return Response.json({ error: { code: "NOT_FOUND", message: "Not found", details: null, request_id: new Headers(init?.headers).get("X-Request-Id") } }, { status: 404 });
-      const records: ClientMessage[] = snapshot.id === ticket.id && exampleScenario === "chat-history"
+    const snapshot = active?.id === id.toLowerCase() ? active : exampleScenario !== "empty" && closed.id === id.toLowerCase() ? closed : null;
+    if (!snapshot) return Response.json({ error: { code: "NOT_FOUND", message: "Not found", details: null, request_id: new Headers(init?.headers).get("X-Request-Id") } }, { status: 404 });
+    const records: ClientMessage[] = snapshot.id === ticket.id && exampleScenario === "chat-history"
         ? Array.from({ length: 35 }, (_, index) => ({ ...message, id: `00000005-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, seq: index * 2 + 1, sender: index % 2 ? "client" : "operator", text: `Сообщение ${index + 1}`, entities: [] }))
         : snapshot.status === "new" ? [] : [{ ...message, ticketId: snapshot.id }];
+    records.push(...[...sentMessages.values()].map(sent => sent.message).filter(record => record.ticketId === snapshot.id));
+    if (method === "GET") {
       const before = url.searchParams.has("before") ? Number(url.searchParams.get("before")) : null;
       const after = url.searchParams.has("after") ? Number(url.searchParams.get("after")) : null;
       const limit = Number(url.searchParams.get("limit") ?? 30);
@@ -81,7 +83,17 @@ export const exampleFetch: typeof fetch = async (input, init) => {
       return Response.json({ ticket: snapshot, items, hasOlder: records.some(record => record.seq < first), hasNewer: records.some(record => record.seq > last) });
     }
     const data = init?.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(String(init?.body));
-    return Response.json({ ...message, id: crypto.randomUUID(), ticketId: id, sender: "client", seq: 2, text: data.text ?? "", entities: [] }, { status: 201 });
+    const headers = new Headers(init?.headers);
+    const key = headers.get("Idempotency-Key")!;
+    const payload = JSON.stringify([snapshot.id, data.cycle, data.text]);
+    const reject = (code: string) => Response.json({ error: { code, message: code, details: null, request_id: headers.get("X-Request-Id") } }, { status: 409 });
+    const previous = sentMessages.get(key);
+    if (previous) return previous.payload === payload ? Response.json(previous.message, { status: 201 }) : reject("IDEMPOTENCY_MISMATCH");
+    if (snapshot.status === "closed") return reject("TICKET_CLOSED");
+    if (Number(data.cycle) !== snapshot.cycle) return reject("STALE_CYCLE");
+    const result: ClientMessage = { ...message, id: crypto.randomUUID(), ticketId: snapshot.id, sender: "client", seq: Math.max(0, ...records.map(record => record.seq)) + 1, text: data.text ?? "", entities: [], createdAt: new Date().toISOString() };
+    sentMessages.set(key, { message: result, payload });
+    return Response.json(result, { status: 201 });
   }
   if (path.endsWith("/rating")) return Response.json({ score: JSON.parse(String(init?.body)).score, ratedAt: new Date().toISOString() }, { status: 201 });
   if (path.endsWith("/reopen")) return Response.json({ ...ticket, id: path.split("/")[2], cycle: JSON.parse(String(init?.body)).cycle + 1, status: "new", assigned: false });
