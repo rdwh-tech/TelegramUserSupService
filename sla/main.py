@@ -21,6 +21,7 @@ from consumer_worker import running_event_consumer
 from dashboard_routes import router as dashboard_router
 from database import analytics_transaction, create_db_engine
 from log_format import JsonFormatter
+from dispatch_routes import router as dispatch_router
 from operator_routes import router as operator_router
 from reconciliation_worker import running_reconciliation
 from session_cache import SessionCache
@@ -103,6 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(SessionMiddleware)
     app.include_router(dashboard_router)
     app.include_router(operator_router)
+    app.include_router(dispatch_router)
     app.include_router(ticket_sla_router)
 
     @app.get("/health")
