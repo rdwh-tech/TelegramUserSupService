@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Run only against an isolated project with disposable volumes.
 set -euo pipefail
+case "${1:-}" in
+  "") flow="stack_flow.py" ;;
+  --dispatch) flow="dispatch_flow.py" ;;
+  *) echo "Usage: $0 [--dispatch]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/../.."
 compose=(docker compose --env-file .env.example -p "stack-test-$$-$RANDOM")
 export PUBLIC_PORT=0
@@ -22,4 +27,4 @@ PY
 )
 export COMPANY_ID
 "${compose[@]}" run --rm --no-deps bot-setup
-"${compose[@]}" run --rm --no-deps -T -e API_SERVICE_TOKEN -e COMPANY_ID -e BOT_TOKEN=stub bot python - < deploy/tests/stack_flow.py
+"${compose[@]}" run --rm --no-deps -T -e API_SERVICE_TOKEN -e COMPANY_ID -e BOT_TOKEN=stub bot python - < "deploy/tests/$flow"
