@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from dispatch_facts import apply_offer
 from event_consumer import EventEnvelope, EventToApply, InvalidIncomingEvent, decode_event
 from event_publisher import build_metrics_updated, enqueue_sla_events, read_metrics_update_fields
 from message_rating_events import MessageCreated, apply_message_rating_event, decode_message_rating_event
@@ -78,6 +79,7 @@ async def _apply_message_or_rating(connection: AsyncConnection, envelope: EventE
 
 
 _HANDLERS = {
+    "dispatch.offer_resolved": apply_offer,
     "ticket.created": _apply_ticket_event,
     "ticket.status_changed": _apply_ticket_event,
     "ticket.assigned": _apply_ticket_event,
