@@ -135,10 +135,17 @@ func ValidateDirect(u Upload) (Attachment, error) {
 			return Attachment{}, ErrValidation
 		}
 		if strings.EqualFold(filepath.Ext(a.FileName), ".docx") {
-			for _, name := range []string{"[Content_Types].xml", "word/document.xml"} {
-				if _, err = z.Open(name); err != nil {
-					return Attachment{}, ErrValidation
+			var types, doc bool
+			for _, file := range z.File {
+				switch file.Name {
+				case "[Content_Types].xml":
+					types = true
+				case "word/document.xml":
+					doc = true
 				}
+			}
+			if !types || !doc {
+				return Attachment{}, ErrValidation
 			}
 		}
 	}

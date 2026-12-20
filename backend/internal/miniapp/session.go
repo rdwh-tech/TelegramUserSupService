@@ -185,7 +185,7 @@ func (s *Service) Authenticate(ctx context.Context, bearer string) (ClientPrinci
 		res := db.Raw(`SELECT s.client_id FROM miniapp_sessions s JOIN companies c ON c.id=s.company_id
  JOIN clients u ON u.id=s.client_id AND u.company_id=s.company_id
  JOIN bot_configs b ON b.company_id=s.company_id AND s.bot_token_hash=b.bot_token_hash
- WHERE s.company_id=? AND s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND c.is_active AND b.is_connected`, co, p.Session[:], s.clock()).Scan(&row)
+ WHERE s.company_id=? AND s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL AND c.is_active AND b.is_connected AND u.telegram_chat_id>0`, co, p.Session[:], s.clock()).Scan(&row)
 		if res.Error != nil {
 			return res.Error
 		}
