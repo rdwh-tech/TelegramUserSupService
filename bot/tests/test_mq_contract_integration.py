@@ -222,6 +222,26 @@ class ContractIntegrationTests(unittest.IsolatedAsyncioTestCase):
             CHAT_ID, texts.TICKET_WAITING_CLIENT.format(ticket_number=1042)
         )
 
+    async def test_l2_return_and_reassignment_are_distinct_events(self):
+        data = json.loads(self.fixture("bot_ticket_status_changed.json"))
+        data["payload"].update(old_status="in_progress", new_status="in_progress", trigger_type="system_reassign")
+        for _ in range(2):
+            message = FakeMessage(json.dumps(data).encode())
+            self.assertEqual(await self.consumer.process(self.channel, message), "ticket.status_changed")
+            message.ack.assert_awaited_once()
+        taken = json.loads(self.fixture("bot_ticket_taken.json"))
+        taken["payload"]["escalation_level"] = "l2"
+        for _ in range(2):
+            taken["event_id"] = str(uuid4())
+            message = FakeMessage(json.dumps(taken).encode())
+            self.assertEqual(await self.consumer.process(self.channel, message), "ticket.taken")
+            message.ack.assert_awaited_once()
+        self.assertEqual(self.bot.send_message.await_args_list, [
+            call(CHAT_ID, texts.TICKET_RETURNED_TO_QUEUE.format(ticket_number=1042)),
+            call(CHAT_ID, texts.OPERATOR_CONNECTED),
+            call(CHAT_ID, texts.OPERATOR_CONNECTED),
+        ])
+
     async def test_ticket_closed_fixture_enters_rating_state(self):
         self.context.get_data.return_value = {"ticket_id": TICKET_ID}
         message, result = await self.process_fixture("bot_ticket_closed.json")
