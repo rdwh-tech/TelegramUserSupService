@@ -4,7 +4,7 @@ on:
   push:
     branches: [ "main", "dev", "web-redesign", "feature/**", "ci-integration-test" ]
   pull_request:
-    branches: [ "main", "dev", "web-redesign", "feature/**" ]
+    branches: [ "main", "dev", "web-redesign", "feature/**", "features/**", "sprint/**" ]
   workflow_dispatch:
 
 jobs:
