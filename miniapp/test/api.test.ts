@@ -53,3 +53,81 @@ describe("Mini App API", () => {
     expect(file.contentDisposition).toBe('attachment; filename="file.txt"');
   });
 });
+
+describe("Request cancellation and multipart", () => {
+  it("propagates cancellation and never starts an already cancelled request", async () => {
+    const { api, fetcher } = setup();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(api.miniHome({ signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("sends files as repeated multipart fields with the original operation key", async () => {
+    const { api, fetcher } = setup();
+    const files = [new File(["first"], "first.txt"), new File(["second"], "second.txt")];
+    await api.miniSend(uuid, { cycle: 3, files, text: "description" }, { idempotencyKey: uuid });
+    const [url, options] = fetcher.mock.calls[0];
+    expect(url).toBe(`/api/miniapp/v1/tickets/${uuid}/messages`);
+    const form = options!.body as FormData;
+    expect(form.get("cycle")).toBe("3");
+    expect(form.get("text")).toBe("description");
+    expect(form.getAll("files")).toEqual(files);
+    expect(new Headers(options?.headers).has("Content-Type")).toBe(false);
+  });
+
+  it("handles a proxy error without JSON and respects Retry-After", async () => {
+    const { api, fetcher, clear } = setup();
+    fetcher.mockResolvedValueOnce(new Response("<html>Service unavailable</html>", { status: 503, headers: { "Retry-After": "12" } }));
+    await expect(api.miniHome()).rejects.toMatchObject({ code: "HTTP_503", retryAfterMs: 12000 });
+    expect(clear).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Upload progress", () => {
+  it("reports byte progress and aborts the XMLHttpRequest when the session ends", async () => {
+    const controller = new AbortController();
+    const progress = vi.fn();
+    class MockXHR {
+      upload: { onprogress?: (event: ProgressEvent) => void } = {};
+      onabort?: () => void;
+      onloadend?: () => void;
+      open = vi.fn();
+      setRequestHeader = vi.fn();
+      send() { this.upload.onprogress?.(new ProgressEvent("progress", { loaded: 10, total: 20, lengthComputable: true })); }
+      abort() { this.onabort?.(); this.onloadend?.(); }
+    }
+    vi.stubGlobal("XMLHttpRequest", MockXHR);
+    try {
+      const api = createMiniappApi(createTransport({ getAccessToken: () => "test-token", getSignal: () => controller.signal, clear: () => controller.abort() }));
+      const pending = api.miniSend(uuid, { cycle: 1, files: [new File(["file"], "file.txt")] }, { idempotencyKey: uuid, onUploadProgress: progress });
+      expect(progress).toHaveBeenCalledWith(10, 20);
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("Other S3 operations", () => {
+  it("maps FAQ, ticket, history, text, rating and reopen to their contract paths and bodies", async () => {
+    const { api, fetcher } = setup();
+    const options = { idempotencyKey: uuid };
+    await api.miniFAQ();
+    await api.miniTicket(uuid);
+    await api.miniMessages(uuid, { after: 0 });
+    await api.miniSend(uuid, { cycle: 2, text: "hello" }, options);
+    await api.miniRate(uuid, 2, 5, options);
+    await api.miniReopen(uuid, 2, options);
+    expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+      ["/api/miniapp/v1/faq", "GET", undefined],
+      [`/api/miniapp/v1/tickets/${uuid}`, "GET", undefined],
+      [`/api/miniapp/v1/tickets/${uuid}/messages?after=0`, "GET", undefined],
+      [`/api/miniapp/v1/tickets/${uuid}/messages`, "POST", JSON.stringify({ cycle: 2, text: "hello" })],
+      [`/api/miniapp/v1/tickets/${uuid}/rating`, "POST", JSON.stringify({ cycle: 2, score: 5 })],
+      [`/api/miniapp/v1/tickets/${uuid}/reopen`, "POST", JSON.stringify({ cycle: 2 })],
+    ]);
+  });
+});

@@ -1,3 +1,4 @@
+import { ApiError } from "./errors";
 import type { MutationOptions, RequestOptions, Transport } from "./transport";
 import type {
   ClientMessage, ClientTicket, DownloadedFile, FAQItem, HomeResponse, MessagesPage,
@@ -18,6 +19,51 @@ export interface MiniappApi {
   miniReopen(ticketId: string, cycle: number, options: MutationOptions): Promise<ClientTicket>;
 }
 
-export function createMiniappApi(_transport: Transport): MiniappApi {
-  throw new Error("Not implemented");
+function queryString(query: object): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) params.set(key, String(value));
+  }
+  return params.size ? `?${params}` : "";
+}
+
+export function createMiniappApi(transport: Transport): MiniappApi {
+  const ticketPath = (ticketId: string) => `/tickets/${encodeURIComponent(ticketId)}`;
+  async function json<T>(request: Parameters<Transport["request"]>[0]): Promise<T> {
+    const response = await transport.request(request);
+    try {
+      const value = await response.json();
+      if (value === null || typeof value !== "object") throw new Error();
+      return value as T;
+    } catch {
+      throw new ApiError("UNEXPECTED_RESPONSE", response.status);
+    }
+  }
+
+  return {
+    exchangeInitData: (companyId, initData, options) => json({ ...options, path: "/session", method: "POST", anonymous: true, body: { companyId, initData } }),
+    miniHome: (options) => json({ ...options, path: "/home" }),
+    miniFAQ: (options) => json({ ...options, path: "/faq" }),
+    miniNews: (query = {}, options) => json({ ...options, path: `/announcements${queryString(query)}` }),
+    miniCreate: (options) => json({ ...options, path: "/tickets", method: "POST" }),
+    miniTicket: (id, options) => json({ ...options, path: ticketPath(id) }),
+    miniMessages: (id, query = {}, options) => json({ ...options, path: `${ticketPath(id)}/messages${queryString(query)}` }),
+    miniSend(id, message, options) {
+      let body: object | FormData = { cycle: message.cycle, text: message.text };
+      if (message.files) {
+        const form = new FormData();
+        form.append("cycle", String(message.cycle));
+        for (const file of message.files) form.append("files", file);
+        if (message.text !== undefined) form.append("text", message.text);
+        body = form;
+      }
+      return json({ ...options, path: `${ticketPath(id)}/messages`, method: "POST", body });
+    },
+    async miniDownload(id, options) {
+      const response = await transport.request({ ...options, path: `/attachments/${encodeURIComponent(id)}/file` });
+      return { blob: await response.blob(), contentDisposition: response.headers.get("Content-Disposition") };
+    },
+    miniRate: (id, cycle, score, options) => json({ ...options, path: `${ticketPath(id)}/rating`, method: "POST", body: { cycle, score } }),
+    miniReopen: (id, cycle, options) => json({ ...options, path: `${ticketPath(id)}/reopen`, method: "POST", body: { cycle } }),
+  };
 }

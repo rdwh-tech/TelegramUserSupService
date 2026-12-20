@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Box, CssBaseline, ThemeProvider } from "@mui/material";
 import { parseLaunchRoute } from "./launchRoute";
 import { buildM3Theme } from "../theme/m3Theme";
 import { useTelegramWebApp } from "../telegram/useTelegramWebApp";
-import { EmptyState, ErrorState } from "../ui/ScreenState";
+import { EmptyState, ErrorState, LoadingState } from "../ui/ScreenState";
 import { M3Button } from "../ui/M3Button";
+import { examplesEnabled, session } from "./client";
 
 export function App() {
   const { webApp, mode, height, safeArea, setBackHandler } = useTelegramWebApp();
@@ -28,6 +29,25 @@ export function App() {
     setBackHandler(webApp && route?.ticketId ? openHome : null);
   }, [webApp, route?.ticketId, openHome, setBackHandler]);
 
+  const sessionState = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const companyId = route?.companyId;
+  const initData = examplesEnabled ? "local-example" : webApp?.initData;
+
+  useEffect(() => {
+    if (companyId && initData) void session.start(companyId, initData);
+    else if (session.getSnapshot().status !== "idle") session.clear("COMPANY_CHANGED");
+  }, [companyId, initData]);
+
+  useEffect(() => {
+    const check = () => { session.getAccessToken(); };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
+
   const padding = (side: keyof typeof safeArea) => `max(env(safe-area-inset-${side}, 0px), ${safeArea[side]}px)`;
 
   return (
@@ -45,17 +65,26 @@ export function App() {
         }}
       >
         <Box component="main" className="app-screen" sx={{ p: 2 }}>
-          {!webApp ? (
+          {!webApp && !examplesEnabled ? (
             <EmptyState title="Откройте приложение в Telegram" description="Перейдите в чат с ботом поддержки и откройте приложение из его меню." />
           ) : !route ? (
             <ErrorState title="Некорректная ссылка" description="Откройте приложение из меню своего бота поддержки." />
+          ) : sessionState.status === "ended" ? (
+            <ErrorState
+              title={sessionState.reason === "BOT_UNAVAILABLE" ? "Поддержка недоступна" : "Не удалось продолжить сеанс"}
+              description={sessionState.reason === "BOT_START_REQUIRED"
+                ? "Отправьте /start в личном чате с ботом и откройте приложение снова."
+                : "Закройте приложение и откройте его заново из меню бота."}
+            />
+          ) : sessionState.status !== "ready" ? (
+            <LoadingState title="Подключаемся к поддержке…" />
           ) : route.ticketId ? (
             <>
               <EmptyState title="Обращение" description="Данные обращения пока недоступны." icon="chat" />
               <M3Button fullWidth variant="outlined" onClick={openHome}>На главную</M3Button>
             </>
           ) : (
-            <EmptyState title="Поддержка" description="Сервис пока недоступен." />
+            <EmptyState title="Подключение установлено" description="Разделы поддержки пока недоступны." />
           )}
         </Box>
       </Box>

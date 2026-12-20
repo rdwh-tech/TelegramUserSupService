@@ -51,6 +51,7 @@ describe("Mini App session", () => {
   it("invalidates an in-flight exchange when the company changes", async () => {
     const { session, exchangeInitData, clearCache } = setup();
     const first = session.start(companyId, initData);
+    await Promise.resolve();
     const signal = session.getSignal();
     await session.start("00000000-0000-4000-8000-000000000001", initData);
     await first;
@@ -58,5 +59,18 @@ describe("Mini App session", () => {
     expect(session.getAccessToken()).toBeNull();
     expect(exchangeInitData).toHaveBeenCalledOnce();
     expect(clearCache).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Exchange timeout", () => {
+  it("ends the session if the server never responds", async () => {
+    vi.useFakeTimers();
+    const { session, exchangeInitData } = setup();
+    exchangeInitData.mockImplementationOnce(() => new Promise(() => {}));
+    void session.start(companyId, initData);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(session.getSignal().aborted).toBe(true);
+    expect(session.getSnapshot()).toEqual({ status: "ended", reason: "EXCHANGE_TIMEOUT" });
+    expect(session.getAccessToken()).toBeNull();
   });
 });
