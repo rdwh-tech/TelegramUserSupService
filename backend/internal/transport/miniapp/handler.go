@@ -148,13 +148,28 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
 	out, err := h.service.Exchange(r.Context(), in.CompanyID, in.InitData)
 	respond(w, r, 200, out, err)
 }
+func validOrigin(r *http.Request) bool {
+	site := r.Header.Get("Sec-Fetch-Site")
+	if site != "" && site != "same-origin" && site != "none" {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !strings.EqualFold(u.Host, r.Host) {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	return u.Scheme == "http" && r.TLS == nil && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())
+}
 func sameOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		origin := r.Header.Get("Origin")
-		site := r.Header.Get("Sec-Fetch-Site")
-		u, err := url.Parse(origin)
-		if site != "" && site != "same-origin" && site != "none" || origin != "" && (err != nil || u.User != nil || !strings.EqualFold(u.Host, r.Host) || u.Scheme != "https" && !(u.Scheme == "http" && r.TLS == nil && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()))) {
+		if !validOrigin(r) {
 			respond(w, r, 0, nil, api.Fault("ACCESS_DENIED"))
 			return
 		}
