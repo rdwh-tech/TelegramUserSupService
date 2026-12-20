@@ -1,0 +1,77 @@
+{
+  "OfferResolved": {
+    "event_id": "00000020-0000-4000-8000-000000000001",
+    "event_type": "dispatch.offer_resolved",
+    "schema_version": 1,
+    "occurred_at": "2026-12-19T10:00:15Z",
+    "company_id": "00000002-0000-4000-8000-000000000001",
+    "correlation_id": "00000008-0000-4000-8000-000000000001",
+    "payload": {
+      "offer_id": "00000006-0000-4000-8000-000000000001",
+      "ticket_id": "00000004-0000-4000-8000-000000000001",
+      "operator_id": "00000003-0000-4000-8000-000000000001",
+      "cycle_number": 1,
+      "level": "l1",
+      "queued_at": "2026-12-19T10:00:00Z",
+      "offered_at": "2026-12-19T10:00:05Z",
+      "resolved_at": "2026-12-19T10:00:15Z",
+      "outcome": "accepted",
+      "reason": "accept"
+    }
+  },
+  "DeskChanged": {
+    "event_id": "00000021-0000-4000-8000-000000000001",
+    "event_type": "dispatch.operator_changed",
+    "schema_version": 1,
+    "occurred_at": "2026-12-19T10:00:15Z",
+    "company_id": "00000002-0000-4000-8000-000000000001",
+    "correlation_id": "00000008-0000-4000-8000-000000000001",
+    "payload": {
+      "operator_id": "00000003-0000-4000-8000-000000000001",
+      "version": 3
+    }
+  },
+  "QueueChanged": {
+    "event_id": "00000022-0000-4000-8000-000000000001",
+    "event_type": "dispatch.queue_changed",
+    "schema_version": 1,
+    "occurred_at": "2026-12-19T10:00:15Z",
+    "company_id": "00000002-0000-4000-8000-000000000001",
+    "correlation_id": "00000008-0000-4000-8000-000000000001",
+    "payload": {
+      "ticket_id": "00000004-0000-4000-8000-000000000001",
+      "level": "l1"
+    }
+  },
+  "ModeChanged": {
+    "event_id": "00000023-0000-4000-8000-000000000001",
+    "event_type": "dispatch.mode_changed",
+    "schema_version": 1,
+    "occurred_at": "2026-12-19T10:00:15Z",
+    "company_id": "00000002-0000-4000-8000-000000000001",
+    "correlation_id": "00000008-0000-4000-8000-000000000001",
+    "payload": {
+      "version": 2
+    }
+  },
+  "WsDesk": {
+    "type": "dispatch.operator_changed",
+    "payload": {
+      "operatorId": "00000003-0000-4000-8000-000000000001",
+      "version": 3
+    }
+  },
+  "WsQueue": {
+    "type": "dispatch.queue_changed",
+    "payload": {
+      "ticketId": "00000004-0000-4000-8000-000000000001",
+      "level": "l1"
+    }
+  },
+  "WsMode": {
+    "type": "dispatch.mode_changed",
+    "payload": {
+      "version": 2
+    }
+  }
+}

@@ -204,6 +204,19 @@ func authorized(p auth.Principal, n Notification, ticket Ticket) bool {
 	if p.User.IsBlocked {
 		return false
 	}
+	switch n.Audience {
+	case "dispatch.operator_changed", "dispatch.mode_changed", "dispatch.queue_changed":
+		if p.User.CompanyID == nil || *p.User.CompanyID != n.CompanyID {
+			return false
+		}
+		if p.User.Role == auth.RoleAdmin {
+			return true
+		}
+		if p.User.Role != auth.RoleOperatorL1 && p.User.Role != auth.RoleOperatorL2 {
+			return false
+		}
+		return n.Audience == "dispatch.mode_changed" || n.Audience == "dispatch.operator_changed" && n.UserID != nil && *n.UserID == p.User.ID || n.Audience == "dispatch.queue_changed" && string(p.User.Role) == "operator_"+n.Line
+	}
 	if n.UserID != nil && *n.UserID != p.User.ID {
 		return false
 	}

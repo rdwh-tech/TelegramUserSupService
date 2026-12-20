@@ -6,6 +6,289 @@ info:
 paths: {}
 components:
   schemas:
+    OfferResolved:
+      type: object
+      required:
+      - event_id
+      - event_type
+      - schema_version
+      - occurred_at
+      - company_id
+      - correlation_id
+      - payload
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum:
+          - dispatch.offer_resolved
+        schema_version:
+          type: integer
+          enum:
+          - 1
+        occurred_at:
+          type: string
+          format: date-time
+        company_id:
+          type: string
+          format: uuid
+        correlation_id:
+          type: string
+          format: uuid
+        payload:
+          type: object
+          required:
+          - offer_id
+          - ticket_id
+          - operator_id
+          - cycle_number
+          - level
+          - queued_at
+          - offered_at
+          - resolved_at
+          - outcome
+          - reason
+          properties:
+            offer_id:
+              type: string
+              format: uuid
+            ticket_id:
+              type: string
+              format: uuid
+            operator_id:
+              type: string
+              format: uuid
+            cycle_number:
+              type: integer
+              minimum: 1
+            level:
+              type: string
+              enum:
+              - l1
+              - l2
+            queued_at:
+              type: string
+              format: date-time
+            offered_at:
+              type: string
+              format: date-time
+            resolved_at:
+              type: string
+              format: date-time
+            outcome:
+              type: string
+              enum:
+              - accepted
+              - skipped
+              - expired
+              - cancelled
+            reason:
+              type: string
+              enum:
+              - accept
+              - skip
+              - unavailable
+              - timeout
+              - mode_change
+              - staff_change
+              - invalidated
+      x-routing-key: analytics.dispatch.offer_resolved
+    DeskChanged:
+      type: object
+      required:
+      - event_id
+      - event_type
+      - schema_version
+      - occurred_at
+      - company_id
+      - correlation_id
+      - payload
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum:
+          - dispatch.operator_changed
+        schema_version:
+          type: integer
+          enum:
+          - 1
+        occurred_at:
+          type: string
+          format: date-time
+        company_id:
+          type: string
+          format: uuid
+        correlation_id:
+          type: string
+          format: uuid
+        payload:
+          type: object
+          required:
+          - operator_id
+          - version
+          properties:
+            operator_id:
+              type: string
+              format: uuid
+            version:
+              type: integer
+              minimum: 1
+      x-routing-key: realtime.dispatch.operator_changed
+    QueueChanged:
+      type: object
+      required:
+      - event_id
+      - event_type
+      - schema_version
+      - occurred_at
+      - company_id
+      - correlation_id
+      - payload
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum:
+          - dispatch.queue_changed
+        schema_version:
+          type: integer
+          enum:
+          - 1
+        occurred_at:
+          type: string
+          format: date-time
+        company_id:
+          type: string
+          format: uuid
+        correlation_id:
+          type: string
+          format: uuid
+        payload:
+          type: object
+          required:
+          - ticket_id
+          - level
+          properties:
+            ticket_id:
+              type: string
+              format: uuid
+            level:
+              type: string
+              enum:
+              - l1
+              - l2
+      x-routing-key: realtime.dispatch.queue_changed
+    ModeChanged:
+      type: object
+      required:
+      - event_id
+      - event_type
+      - schema_version
+      - occurred_at
+      - company_id
+      - correlation_id
+      - payload
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum:
+          - dispatch.mode_changed
+        schema_version:
+          type: integer
+          enum:
+          - 1
+        occurred_at:
+          type: string
+          format: date-time
+        company_id:
+          type: string
+          format: uuid
+        correlation_id:
+          type: string
+          format: uuid
+        payload:
+          type: object
+          required:
+          - version
+          properties:
+            version:
+              type: integer
+              minimum: 1
+      x-routing-key: realtime.dispatch.mode_changed
+    WsDesk:
+      type: object
+      required:
+      - type
+      - payload
+      properties:
+        type:
+          type: string
+          enum:
+          - dispatch.operator_changed
+        payload:
+          type: object
+          required:
+          - operatorId
+          - version
+          properties:
+            operatorId:
+              type: string
+              format: uuid
+            version:
+              type: integer
+              minimum: 1
+    WsQueue:
+      type: object
+      required:
+      - type
+      - payload
+      properties:
+        type:
+          type: string
+          enum:
+          - dispatch.queue_changed
+        payload:
+          type: object
+          required:
+          - ticketId
+          - level
+          properties:
+            ticketId:
+              type: string
+              format: uuid
+            level:
+              type: string
+              enum:
+              - l1
+              - l2
+    WsMode:
+      type: object
+      required:
+      - type
+      - payload
+      properties:
+        type:
+          type: string
+          enum:
+          - dispatch.mode_changed
+        payload:
+          type: object
+          required:
+          - version
+          properties:
+            version:
+              type: integer
+              minimum: 1
     Entity:
       type: object
       required:
