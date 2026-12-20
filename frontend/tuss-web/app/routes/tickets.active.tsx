@@ -1,4 +1,5 @@
 // app/routes/tickets.active.tsx
+import { useDispatchDesk } from "~/context/DispatchContext";
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router";
 import {
@@ -30,6 +31,7 @@ export function meta() {
 
 export default function TicketsActiveRoute() {
   const { user } = useAuth();
+  const activeId = useDispatchDesk()?.desk?.presence.activeTicketId;
   const queuePath = user?.role === "operator_l2" ? "/queue/escalated" : "/queue/new";
 
   const [activeTicket, setActiveTicket] = useState<Ticket | null>(null);
@@ -56,7 +58,7 @@ export default function TicketsActiveRoute() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [activeId]);
 
   return (
     <RoleGuard allowedRoles={["operator_l1", "operator_l2", "admin"]}>

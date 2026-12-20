@@ -92,3 +92,16 @@ export const analyticsApi = {
     });
   },
 };
+
+interface RawStats{
+ accepted:number;skipped:number;expired:number;cancelled:number
+ acceptance_rate:number|null;median_accept_seconds:number|null;median_queue_seconds:number|null
+}
+function mapStats(s:RawStats){
+ return {accepted:s.accepted,skipped:s.skipped,expired:s.expired,cancelled:s.cancelled,acceptanceRate:s.acceptance_rate,medianAcceptSeconds:s.median_accept_seconds,medianQueueSeconds:s.median_queue_seconds}
+}
+export type DispatchStats=ReturnType<typeof mapStats>
+export async function getDispatchReport(filter:Partial<AnalyticsFilter>,level?:string){
+ const {data}=await report<{total:RawStats;rows:{operator_id:string;level:string;stats:RawStats}[]}>("/dispatch",filter,{level})
+ return {total:mapStats(data.total),rows:data.rows.map(row=>({operatorId:row.operator_id,level:row.level,stats:mapStats(row.stats)}))}
+}

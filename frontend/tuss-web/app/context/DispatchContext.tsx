@@ -34,7 +34,11 @@ export function DispatchProvider({
   const [desk, setDesk] = useState<Desk>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [sound, setSound] = useState(() => localStorage.getItem("dispatch.sound." + scope) === "1");
+  const [sound, setSound] = useState(
+    () => typeof window !== "undefined" && localStorage.getItem("dispatch.sound." + scope) === "1",
+  );
+  const modeVersion = useRef(0);
+  modeVersion.current = settings?.version ?? 0;
   const running = useRef(false);
   const alive = useRef(true);
   const keys = useRef(new Map<string, string>());
@@ -75,7 +79,9 @@ export function DispatchProvider({
           void cache.invalidateQueries({ queryKey: ["company", "staff"] });
         }
       }),
-      service.on("dispatch.mode_changed", () => void refresh()),
+      service.on("dispatch.mode_changed", ({ payload }) => {
+        if (payload.version > modeVersion.current) void refresh();
+      }),
       service.on("ticket.status_changed", () => {
         if (operator) void refresh();
       }),

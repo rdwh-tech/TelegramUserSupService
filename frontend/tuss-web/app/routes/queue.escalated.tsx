@@ -65,6 +65,9 @@ export default function QueueEscalatedRoute() {
   }, [isAdmin]);
 
   const ws = useWebSocket();
+  useEffect(() => ws.service.on("ticket.status_changed", ({payload}) => {
+    if (payload.status === "new" || payload.status === "in_progress") void loadQueueData();
+  }), [ws.service, loadQueueData]);
   const dispatch = useDispatchDesk();
   const automatic = !!dispatch && dispatch.settings?.mode !== "manual";
   useEffect(() => ws.service.on("dispatch.queue_changed", ({payload}) => {
