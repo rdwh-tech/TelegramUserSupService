@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/messages"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/models"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/storage"
@@ -341,5 +342,159 @@ func TestAudience(t *testing.T) {
 	rows, e := s.FAQ(ctx, p)
 	if e != nil || len(rows) != 1 || rows[0].Answer.Text != "show" {
 		t.Fatal(rows, e)
+	}
+}
+func TestConcurrentChannels(t *testing.T) {
+	s, p, ticket := opened(t)
+	ctx := context.Background()
+	id, op := ticket.ID, uuid.New()
+	if e := s.db.Exec("INSERT INTO users(id,company_id,role,login,password_hash,full_name) VALUES(?,?,'operator_l1','op','x','test')", op, p.CompanyID).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := s.db.Exec("UPDATE tickets SET assigned_operator_id=?,status='waiting_client' WHERE id=?", op, id).Error; e != nil {
+		t.Fatal(e)
+	}
+	repo, e := messages.NewPostgresRepository(s.db, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	svc, e := messages.NewService(repo, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	staff := auth.Principal{User: auth.User{ID: op, CompanyID: &p.CompanyID, Role: auth.RoleOperatorL1}}
+	done := make(chan error, 3)
+	go func() {
+		answer := "**reply**"
+		_, err := svc.SendOperatorWithFiles(ctx, staff, id, &answer, nil, "md1")
+		done <- err
+	}()
+	go func() {
+		text := "telegram"
+		_, err := svc.CreateClient(ctx, p.CompanyID, id, messages.ClientInput{Type: "text", Content: &text, TelegramMessageID: 77})
+		done <- err
+	}()
+	go func() { _, err := s.Send(ctx, p, Command{uuid.New(), id, 1}, "direct", nil); done <- err }()
+	for i := 0; i < 3; i++ {
+		if e = <-done; e != nil {
+			t.Fatal(e)
+		}
+	}
+	page, e := s.History(ctx, p, id, 0, 0, 30)
+	if e != nil || len(page.Items) != 3 || page.Ticket.Status != "in_progress" {
+		t.Fatal(e, page)
+	}
+	for i, m := range page.Items {
+		if m.Seq != int64(i+1) || m.Sender == "operator" && (m.Text != "reply" || !strings.Contains(string(m.Entities), "bold")) {
+			t.Fatal(m)
+		}
+	}
+	if e = s.db.Exec("UPDATE tickets SET status='closed',closed_at=now() WHERE id=?", id).Error; e != nil {
+		t.Fatal(e)
+	}
+	page, e = s.History(ctx, p, id, 0, 3, 30)
+	if e != nil || len(page.Items) != 0 || page.Ticket.Status != "closed" {
+		t.Fatal(e, page)
+	}
+	if _, e = s.Send(ctx, p, Command{uuid.New(), id, 1}, "closed", nil); e != Closed {
+		t.Fatal(e)
+	}
+	if _, e = s.Open(ctx, p, Command{uuid.New(), id, 1}, true); e != nil {
+		t.Fatal(e)
+	}
+	raw, e := s.Send(ctx, p, Command{uuid.New(), id, 2}, "again", nil)
+	if e != nil || !strings.Contains(string(raw), `"seq":4`) {
+		t.Fatal(e, string(raw))
+	}
+}
+func TestLaunchBindings(t *testing.T) {
+	s, p := seed(t)
+	ctx := context.Background()
+	raw := launch(time.Now(), "binding")
+	run := func(q string, args ...any) {
+		t.Helper()
+		if e := s.db.Exec(q, args...).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e := s.Exchange(ctx, uuid.New(), raw); e != Unavailable {
+		t.Fatal(e)
+	}
+	if _, e := s.Exchange(ctx, p.CompanyID, ""); e != Invalid {
+		t.Fatal(e)
+	}
+	run("UPDATE clients SET telegram_user_id=456")
+	if _, e := s.Exchange(ctx, p.CompanyID, raw); e != StartRequired {
+		t.Fatal(e)
+	}
+	run("UPDATE clients SET telegram_user_id=123")
+	session, e := s.Exchange(ctx, p.CompanyID, raw)
+	if e != nil {
+		t.Fatal(e)
+	}
+	bearer := "Bearer " + session.AccessToken
+	run("UPDATE bot_configs SET is_connected=false")
+	if _, e = s.Authenticate(ctx, bearer); e != Unauthorized {
+		t.Fatal(e)
+	}
+	if _, e = s.Exchange(ctx, p.CompanyID, raw); e != Unavailable {
+		t.Fatal(e)
+	}
+	run("UPDATE bot_configs SET is_connected=true")
+	run("UPDATE miniapp_sessions SET revoked_at=now()")
+	if _, e = s.Authenticate(ctx, bearer); e != Unauthorized {
+		t.Fatal(e)
+	}
+	other := uuid.New()
+	run("INSERT INTO companies(id,name) VALUES(?,'other')", other)
+	run("INSERT INTO bot_configs(company_id,bot_token_hash,welcome_message,is_connected) SELECT ?,bot_token_hash,'Hello',true FROM bot_configs", other)
+	if _, e = s.Exchange(ctx, p.CompanyID, launch(time.Now(), "ambiguous")); e != Unavailable {
+		t.Fatal(e)
+	}
+}
+func TestOrphans(t *testing.T) {
+	s, p, ticket := opened(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, e := storage.NewLocal(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.SetStorage(store)
+	if _, e = s.Send(ctx, p, Command{uuid.New(), ticket.ID, 1}, "", []messages.Upload{{FileName: "file.txt", Data: []byte("hello")}}); e != nil {
+		t.Fatal(e)
+	}
+	if e = store.Stage(ctx, uuid.New(), []byte("interrupted")); e != nil {
+		t.Fatal(e)
+	}
+	s.clock = func() time.Time { return time.Now().Add(48 * time.Hour) }
+	if e = s.Cleanup(ctx); e != nil {
+		t.Fatal(e)
+	}
+	files, e := os.ReadDir(dir)
+	if e != nil || len(files) != 1 {
+		t.Fatal(e, files)
+	}
+}
+func TestInvalidSignedFields(t *testing.T) {
+	now := time.Now()
+	for _, input := range []string{"%zz", launch(now, "ok") + "&chat_type=group", "hash=xx"} {
+		if _, _, e := verify(input, "bot", now); e != InvalidLaunch {
+			t.Fatal(e)
+		}
+	}
+	for _, extra := range []string{"chat_type=group", "chat=group", "user=bad", "user={\"id\":0}", "user={\"id\":1,\"is_bot\":true}"} {
+		k, v, _ := strings.Cut(extra, "=")
+		fields := url.Values{"auth_date": {strconv.FormatInt(now.Unix(), 10)}, "user": {`{"id":123}`}}
+		fields.Set(k, v)
+		check, _ := url.QueryUnescape(strings.ReplaceAll(fields.Encode(), "&", "\n"))
+		secret := hmac.New(sha256.New, []byte("WebAppData"))
+		secret.Write([]byte("bot"))
+		mac := hmac.New(sha256.New, secret.Sum(nil))
+		mac.Write([]byte(check))
+		fields.Set("hash", hex.EncodeToString(mac.Sum(nil)))
+		if _, _, e := verify(fields.Encode(), "bot", now); e != InvalidLaunch {
+			t.Fatal(extra, e)
+		}
 	}
 }
