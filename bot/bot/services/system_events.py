@@ -13,7 +13,6 @@ _TRIGGER_TRANSITIONS = {
     "client_message": "in_progress",
     "client_reopen": "new",
     "operator_reopen": "new",
-    "system_reassign": "new",
 }
 
 
@@ -24,6 +23,12 @@ def ticket_status_notification(payload: dict, ticket_number: int) -> str | None:
     if (not isinstance(old_status, str) or not isinstance(new_status, str)
             or old_status not in _TICKET_STATUSES or new_status not in _TICKET_STATUSES):
         raise InvalidSystemEventPayloadError("invalid old_status or new_status")
+    # L1 returns to new; L2 remains in_progress with no assignee.
+    # This is the only supported same-status transition.
+    if trigger_type == "system_reassign":
+        if old_status not in {"in_progress", "waiting_client"} or new_status not in {"new", "in_progress"}:
+            raise InvalidSystemEventPayloadError("invalid system_reassign transition")
+        return texts.TICKET_RETURNED_TO_QUEUE.format(ticket_number=ticket_number)
     if old_status == new_status:
         raise InvalidSystemEventPayloadError("status did not change")
     if not isinstance(trigger_type, str) or trigger_type not in _TRIGGER_TRANSITIONS:
@@ -34,8 +39,6 @@ def ticket_status_notification(payload: dict, ticket_number: int) -> str | None:
     if new_status == "waiting_client":
         return texts.TICKET_WAITING_CLIENT.format(ticket_number=ticket_number)
     if new_status == "new":
-        if trigger_type == "system_reassign":
-            return texts.TICKET_RETURNED_TO_QUEUE.format(ticket_number=ticket_number)
         return texts.TICKET_REOPENED.format(ticket_number=ticket_number)
     # ``client_message`` transitions waiting_client -> in_progress.
     return None

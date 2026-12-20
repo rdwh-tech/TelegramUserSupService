@@ -167,9 +167,10 @@ class EventConsumer:
         except asyncio.CancelledError:
             await self.redis.eval(_RELEASE, 1, key, lease)
             raise
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - MQ retry boundary
             await self.redis.eval(_RELEASE, 1, key, lease)
-            logger.exception("MQ event processing failed: type=%s", event.event_type)
+            logger.warning("MQ event processing failed: event_id=%s type=%s result=%s",
+                           event.event_id, event.event_type, type(exc).__name__)
             if failed_attempts(message, self.queue_name) >= MAX_ATTEMPTS - 1:
                 await _to_dlq(channel, message, self.queue_name, "max_attempts")
             else:
