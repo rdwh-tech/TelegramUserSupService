@@ -107,6 +107,7 @@ const (
 type AuditActionType string
 
 const (
+	AuditTicketReleased         AuditActionType = "ticket_released"
 	AuditLogin                  AuditActionType = "login"
 	AuditLogout                 AuditActionType = "logout"
 	AuditUserBlocked            AuditActionType = "user_blocked"
@@ -126,17 +127,19 @@ const (
 )
 
 type Company struct {
-	ID          uuid.UUID          `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
-	Name        string             `gorm:"type:varchar(255);not null"`
-	Description *string            `gorm:"type:text"`
-	IsActive    bool               `gorm:"not null;default:true"`
-	CreatedAt   time.Time          `gorm:"not null;default:now()"`
-	UpdatedAt   time.Time          `gorm:"not null;default:now()"`
-	BotConfig   *BotConfig         `gorm:"foreignKey:CompanyID"`
-	Schedules   []CompanySchedule  `gorm:"foreignKey:CompanyID"`
-	SLAPolicies []CompanySLAPolicy `gorm:"foreignKey:CompanyID"`
-	FAQs        []CompanyFAQ       `gorm:"foreignKey:CompanyID"`
-	Users       []User             `gorm:"foreignKey:CompanyID"`
+	DispatchMode    string             `gorm:"->;-:migration"`
+	DispatchVersion int64              `gorm:"->;-:migration"`
+	ID              uuid.UUID          `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
+	Name            string             `gorm:"type:varchar(255);not null"`
+	Description     *string            `gorm:"type:text"`
+	IsActive        bool               `gorm:"not null;default:true"`
+	CreatedAt       time.Time          `gorm:"not null;default:now()"`
+	UpdatedAt       time.Time          `gorm:"not null;default:now()"`
+	BotConfig       *BotConfig         `gorm:"foreignKey:CompanyID"`
+	Schedules       []CompanySchedule  `gorm:"foreignKey:CompanyID"`
+	SLAPolicies     []CompanySLAPolicy `gorm:"foreignKey:CompanyID"`
+	FAQs            []CompanyFAQ       `gorm:"foreignKey:CompanyID"`
+	Users           []User             `gorm:"foreignKey:CompanyID"`
 }
 
 func (Company) TableName() string { return "companies" }
@@ -273,6 +276,8 @@ type Client struct {
 func (Client) TableName() string { return "clients" }
 
 type Ticket struct {
+	QueuedAt            *time.Time      `gorm:"->;-:migration"`
+	AssignmentID        *uuid.UUID      `gorm:"->;-:migration"`
 	ID                  uuid.UUID       `gorm:"type:uuid;default:gen_random_uuid();primaryKey"`
 	TicketNumber        int64           `gorm:"autoIncrement;not null;uniqueIndex"`
 	CompanyID           uuid.UUID       `gorm:"type:uuid;not null;index"`
