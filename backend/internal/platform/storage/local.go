@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -76,4 +78,59 @@ func (s *Local) Remove(ctx context.Context, id uuid.UUID) error {
 		return nil
 	}
 	return err
+}
+
+// Stage records pending uploads separately so a crash cannot leave an
+// untracked object. Only staged objects are eligible for reconciliation.
+func (s *Local) Stage(ctx context.Context, id uuid.UUID, data []byte) error {
+	marker := filepath.Join(s.root, ".mini-"+id.String())
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		return err
+	}
+	return s.Put(ctx, id, data)
+}
+func (s *Local) Finish(id uuid.UUID, keep bool) error {
+	if !keep {
+		if err := s.Remove(context.Background(), id); err != nil {
+			return err
+		}
+	}
+	return os.Remove(filepath.Join(s.root, ".mini-"+id.String()))
+}
+func (s *Local) Reconcile(ctx context.Context, before time.Time, exists func(uuid.UUID) (bool, error)) error {
+	entries, err := os.ReadDir(s.root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, ".mini-") && !strings.HasPrefix(name, ".upload-") {
+			continue
+		}
+		info, e := entry.Info()
+		if e != nil || !info.Mode().IsRegular() || !info.ModTime().Before(before) {
+			continue
+		}
+		if strings.HasPrefix(name, ".upload-") {
+			if e = os.Remove(filepath.Join(s.root, name)); e != nil {
+				return e
+			}
+			continue
+		}
+		id, e := uuid.Parse(strings.TrimPrefix(name, ".mini-"))
+		if e != nil {
+			continue
+		}
+		keep, e := exists(id)
+		if e != nil {
+			return e
+		}
+		if e = s.Finish(id, keep); e != nil {
+			return e
+		}
+	}
+	return nil
 }

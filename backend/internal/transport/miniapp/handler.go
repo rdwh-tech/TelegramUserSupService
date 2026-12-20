@@ -83,6 +83,10 @@ func respond(w http.ResponseWriter, r *http.Request, status int, value any, err 
 		f = "SERVICE_UNAVAILABLE"
 	}
 	switch f {
+	case "INVALID_REQUEST":
+		status = 400
+	case "PAYLOAD_TOO_LARGE":
+		status = 413
 	case api.InvalidLaunch, api.Unauthorized, api.Replay:
 		status = 401
 	case api.StartRequired, api.Unavailable, "ACCESS_DENIED":
@@ -99,13 +103,28 @@ func respond(w http.ResponseWriter, r *http.Request, status int, value any, err 
 	default:
 		status = 409
 	}
-	httpjson.Error(w, status, string(f), string(f), httpjson.RequestID(r.Context()), nil)
+	var details map[string]any
+	if f == api.Invalid {
+		details = map[string]any{"fields": map[string]string{"request": "invalid"}}
+	}
+	httpjson.Error(w, status, string(f), string(f), httpjson.RequestID(r.Context()), details)
 }
 func decode(w http.ResponseWriter, r *http.Request, dst any) error {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
 	d.DisallowUnknownFields()
-	if d.Decode(dst) != nil || d.Decode(new(any)) != io.EOF {
+	if e := d.Decode(dst); e != nil {
+		var syntax *json.SyntaxError
+		var large *http.MaxBytesError
+		if errors.As(e, &large) {
+			return api.Fault("PAYLOAD_TOO_LARGE")
+		}
+		if errors.As(e, &syntax) || errors.Is(e, io.ErrUnexpectedEOF) {
+			return api.Fault("INVALID_REQUEST")
+		}
 		return api.Invalid
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return api.Fault("INVALID_REQUEST")
 	}
 	return nil
 }
@@ -182,6 +201,8 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Post("/session", h.session)
 		r.Group(func(r chi.Router) {
 			r.Use(h.auth)
+			r.Post("/tickets/{ticketId}/messages", h.send)
+			r.Get("/attachments/{attachmentId}/file", h.download)
 			r.Get("/home", h.read)
 			r.Get("/faq", h.read)
 			r.Get("/announcements", h.read)

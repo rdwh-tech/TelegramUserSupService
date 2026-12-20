@@ -284,57 +284,11 @@ func (s *Service) CreateClient(ctx context.Context, companyID, ticketID uuid.UUI
 			result = ClientResult{MessageID: prior.ID, TicketID: ticketID, TicketStatus: t.Status, Duplicate: true, CreatedAt: prior.CreatedAt}
 			return nil
 		}
-		if t.Status == "closed" {
-			return ErrClosed
-		}
-		msg := Message{ID: uuid.New(), TicketID: ticketID, SenderType: "client", TelegramMessageID: &in.TelegramMessageID,
-			Content: text, DeliveryStatus: "delivered", CreatedAt: now}
-		if e = r.Create(ctx, msg); e != nil {
-			return e
-		}
+		var files []Attachment
 		if file != nil {
-			file.MessageID = msg.ID
-			if e = r.CreateAttachments(ctx, []Attachment{*file}); e != nil {
-				return e
-			}
+			files = append(files, *file)
 		}
-		if t.FirstMessagePreview == nil {
-			previewText := "[" + in.Type + "]"
-			if text != nil {
-				previewText = *text
-			}
-			preview := []rune(previewText)
-			if len(preview) > 500 {
-				preview = preview[:500]
-			}
-			if e = r.UpdatePreview(ctx, t, string(preview), now); e != nil {
-				return e
-			}
-		}
-		if t.Status == "waiting_client" {
-			if e = r.RecordClientReply(ctx, t, now); e != nil {
-				return e
-			}
-			if e = r.RecordStatus(ctx, ticketID, "waiting_client", "in_progress", now); e != nil {
-				return e
-			}
-			if e = s.emit(ctx, r, t, "ticket.status_changed", "analytics.ticket.status_changed", now, map[string]any{
-				"ticket_id": ticketID, "old_status": "waiting_client", "new_status": "in_progress", "trigger_type": "client_message",
-				"changed_by_user_id": nil, "escalation_level": t.Level, "assigned_operator_id": t.AssignedOperatorID, "changed_at": now,
-			}); e != nil {
-				return e
-			}
-			t.Status = "in_progress"
-		}
-		if e = s.emit(ctx, r, t, "message.created", "analytics.message.created", now, map[string]any{
-			"message_id": msg.ID, "ticket_id": ticketID, "sender_type": "client", "sender_user_id": nil,
-			"has_text": text != nil, "has_attachments": file != nil, "is_first_operator_response": false,
-			"escalation_level": t.Level, "created_at": now,
-		}); e != nil {
-			return e
-		}
-		result = ClientResult{MessageID: msg.ID, TicketID: ticketID, TicketStatus: t.Status, CreatedAt: now}
-		return nil
+		return s.persistClient(ctx, r, t, text, in.Type, &in.TelegramMessageID, files, now, &result)
 	})
 	if err != nil {
 		return ClientResult{}, err
@@ -428,4 +382,86 @@ func (s *Service) emit(ctx context.Context, r Repository, t Ticket, kind, routin
 	}
 	return r.Emit(ctx, Event{CompanyID: t.CompanyID, TicketID: t.ID, Type: kind, RoutingKey: routing,
 		CorrelationID: correlation, Payload: data, OccurredAt: at})
+}
+
+// CreateDirect shares preview, waiting-client transition and outbox with Telegram.
+func (s *Service) CreateDirect(ctx context.Context, companyID, clientID, ticketID uuid.UUID, body string, files []Attachment) (ClientResult, error) {
+	var result ClientResult
+	text, err := normalizeText(&body, len(files) == 0)
+	if err != nil {
+		return result, err
+	}
+	kind := "text"
+	if len(files) > 0 {
+		kind = files[0].FileType
+	}
+	err = s.repo.WithinCompany(ctx, companyID, func(r Repository) error {
+		t, e := r.Ticket(ctx, companyID, ticketID, true)
+		if e != nil {
+			return e
+		}
+		if t.ClientID != clientID {
+			return ErrNotFound
+		}
+		return s.persistClient(ctx, r, t, text, kind, nil, files, s.now(), &result)
+	})
+	return result, err
+}
+func (s *Service) persistClient(ctx context.Context, r Repository, t Ticket, text *string, kind string, telegramID *int64, files []Attachment, now time.Time, result *ClientResult) error {
+	ticketID := t.ID
+	var e error
+	if t.Status == "closed" {
+		return ErrClosed
+	}
+	msg := Message{ID: uuid.New(), TicketID: ticketID, SenderType: "client", TelegramMessageID: telegramID,
+		Content: text, DeliveryStatus: "delivered", CreatedAt: now}
+	if e = r.Create(ctx, msg); e != nil {
+		return e
+	}
+
+	if len(files) > 0 {
+		for i := range files {
+			files[i].MessageID = msg.ID
+		}
+		if e = r.CreateAttachments(ctx, files); e != nil {
+			return e
+		}
+	}
+	if t.FirstMessagePreview == nil {
+		previewText := "[" + kind + "]"
+		if text != nil {
+			previewText = *text
+		}
+		preview := []rune(previewText)
+		if len(preview) > 500 {
+			preview = preview[:500]
+		}
+		if e = r.UpdatePreview(ctx, t, string(preview), now); e != nil {
+			return e
+		}
+	}
+	if t.Status == "waiting_client" {
+		if e = r.RecordClientReply(ctx, t, now); e != nil {
+			return e
+		}
+		if e = r.RecordStatus(ctx, ticketID, "waiting_client", "in_progress", now); e != nil {
+			return e
+		}
+		if e = s.emit(ctx, r, t, "ticket.status_changed", "analytics.ticket.status_changed", now, map[string]any{
+			"ticket_id": ticketID, "old_status": "waiting_client", "new_status": "in_progress", "trigger_type": "client_message",
+			"changed_by_user_id": nil, "escalation_level": t.Level, "assigned_operator_id": t.AssignedOperatorID, "changed_at": now,
+		}); e != nil {
+			return e
+		}
+		t.Status = "in_progress"
+	}
+	if e = s.emit(ctx, r, t, "message.created", "analytics.message.created", now, map[string]any{
+		"message_id": msg.ID, "ticket_id": ticketID, "sender_type": "client", "sender_user_id": nil,
+		"has_text": text != nil, "has_attachments": len(files) > 0, "is_first_operator_response": false,
+		"escalation_level": t.Level, "created_at": now,
+	}); e != nil {
+		return e
+	}
+	*result = ClientResult{MessageID: msg.ID, TicketID: ticketID, TicketStatus: t.Status, CreatedAt: now}
+	return nil
 }

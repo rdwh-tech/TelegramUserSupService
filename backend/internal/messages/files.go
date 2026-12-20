@@ -1,11 +1,14 @@
 package messages
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
@@ -110,4 +113,34 @@ func (s *Service) openAttachment(ctx context.Context, companyID, attachmentID uu
 		return Attachment{}, nil, err
 	}
 	return a, file, nil
+}
+
+// ValidateDirect checks untrusted names before filepath.Base can strip a path.
+func ValidateDirect(u Upload) (Attachment, error) {
+	if strings.ContainsAny(u.FileName, "/\\\r\n\x00") || !utf8.ValidString(u.FileName) {
+		return Attachment{}, ErrValidation
+	}
+	a, e := validateUpload(u)
+	if e != nil {
+		return a, e
+	}
+	switch strings.ToLower(filepath.Ext(a.FileName)) {
+	case ".txt":
+		if !utf8.Valid(u.Data) {
+			return Attachment{}, ErrValidation
+		}
+	case ".zip", ".docx":
+		z, err := zip.NewReader(bytes.NewReader(u.Data), int64(len(u.Data)))
+		if err != nil {
+			return Attachment{}, ErrValidation
+		}
+		if strings.EqualFold(filepath.Ext(a.FileName), ".docx") {
+			for _, name := range []string{"[Content_Types].xml", "word/document.xml"} {
+				if _, err = z.Open(name); err != nil {
+					return Attachment{}, ErrValidation
+				}
+			}
+		}
+	}
+	return a, nil
 }

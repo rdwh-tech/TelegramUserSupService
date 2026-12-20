@@ -170,6 +170,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		dispatcher.Bind(ticketService.AssignReserved, managementService.ReleaseAssigned)
 		authHandler.SetDispatch(dispatcher)
 		miniService = miniapp.New(db.DB, settingsService)
+		miniService.SetStorage(fileStore)
 		miniHandler = minitransport.New(miniService, os.Getenv("MINIAPP_TRUSTED_PROXY"))
 		authHandler.SetTemplateService(companies.NewTemplates(companyRepo))
 		authHandler.SetMessageService(messageService)
