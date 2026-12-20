@@ -6,10 +6,12 @@ import (
 	"context"
 	"fmt"
 	"github.com/google/uuid"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/database"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/models"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"log/slog"
 	"net/url"
 	"os"
 	"strings"
@@ -239,5 +241,154 @@ func TestCancellationPenaltiesAndCooldown(t *testing.T) {
 		*clock = clock.Add(30 * time.Second)
 		get("", 0)
 		*clock = clock.Add(30 * time.Second)
+	}
+}
+
+func TestLogoutOnlyDisconnectsLastSession(t *testing.T) {
+	s, _, op, _ := setup(t)
+	ctx := context.Background()
+	if _, err := s.Desk(ctx, op, false, "available", 1); err != nil {
+		t.Fatal(err)
+	}
+	sessions := []uuid.UUID{uuid.New(), uuid.New()}
+	for _, id := range sessions {
+		if err := s.db.Exec("INSERT INTO user_sessions(id,user_id,refresh_token_hash,expires_at,last_activity_at) VALUES(?,?,?,now()+interval '1 hour',now())", id, op.ID, id.String()).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, id := range sessions {
+		if err := database.WithinAuth(ctx, s.db, func(tx *gorm.DB) error {
+			if err := tx.Exec("UPDATE user_sessions SET is_revoked=true WHERE id=?", id).Error; err != nil {
+				return err
+			}
+			return Logout(tx, id)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		d, err := s.Desk(ctx, op, false, "", 0)
+		if err != nil || d.Presence.Online != (i == 0) || i == 1 && d.Presence.Availability != "break" {
+			t.Fatal(d, err)
+		}
+	}
+}
+
+func TestWorkerRecoveryAndStop(t *testing.T) {
+	s, admin, op, _ := setup(t)
+	seedQueue(t, s, admin, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	if _, err := s.Settings(ctx, admin, "auto", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Desk(ctx, op, false, "available", 1); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); s.Run(ctx, slog.Default()) }()
+	for {
+		d, err := s.Desk(ctx, op, false, "", 0)
+		if err != nil {
+			cancel()
+			<-done
+			t.Fatal(err)
+		}
+		if d.Offer != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not stop")
+	}
+}
+
+func TestRejectInvalidAndForeignCommands(t *testing.T) {
+	s, admin, op, _ := setup(t)
+	ctx := context.Background()
+	check := func(got, want error) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("got %v want %v", got, want)
+		}
+	}
+	_, err := s.Settings(ctx, admin, "random", 1)
+	check(err, Invalid)
+	_, err = s.Desk(ctx, op, false, "unknown", 1)
+	check(err, Invalid)
+	_, err = s.Desk(ctx, admin, true, "", 0)
+	check(err, Denied)
+	_, err = s.Operators(ctx, op)
+	check(err, Denied)
+	foreign := op
+	foreign.Company = uuid.New()
+	_, err = s.Desk(ctx, foreign, true, "", 0)
+	check(err, Denied)
+	_, err = s.Release(ctx, admin, uuid.New(), uuid.New(), uuid.New(), " ")
+	check(err, Invalid)
+	_, err = s.Release(ctx, admin, uuid.New(), uuid.New(), uuid.New(), "test")
+	check(err, NotFound)
+	_, err = s.Decide(ctx, op, uuid.Nil, uuid.New(), false)
+	check(err, Invalid)
+	_, err = s.Decide(ctx, op, uuid.New(), uuid.New(), false)
+	check(err, NotFound)
+	_, err = s.Settings(ctx, op, "", 0)
+	check(err, nil)
+	_, err = s.Settings(ctx, admin, "manual", 1)
+	check(err, nil)
+	if made, err := s.Step(ctx, admin.Company); err != nil || made {
+		t.Fatal(made, err)
+	}
+}
+
+func TestTwoTabsAndImmediateHandoff(t *testing.T) {
+	s, admin, first, _ := setup(t)
+	ctx := context.Background()
+	seedQueue(t, s, admin, 1)
+	if _, err := s.Settings(ctx, admin, "auto", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Desk(ctx, first, false, "available", 1); err != nil {
+		t.Fatal(err)
+	}
+	if made, err := s.Step(ctx, admin.Company); err != nil || !made {
+		t.Fatal(err)
+	}
+	current, err := s.Desk(ctx, first, false, "", 0)
+	if err != nil || current.Offer == nil {
+		t.Fatal(err)
+	}
+	second := Actor{admin.Company, uuid.New(), "operator_l1"}
+	if err = s.db.Exec("INSERT INTO users(id,company_id,role,login,password_hash,full_name) VALUES(?,?,'operator_l1','second','x','Second')", second.ID, second.Company).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Desk(ctx, second, false, "available", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Decide(ctx, second, uuid.New(), current.Offer.ID, false); err != NotFound {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() { <-start; _, e := s.Decide(ctx, first, uuid.New(), current.Offer.ID, false); results <- e }()
+	}
+	close(start)
+	a, b := <-results, <-results
+	if !(a == nil && b == Fault("OFFER_RESOLVED") || a == Fault("OFFER_RESOLVED") && b == nil) {
+		t.Fatal(a, b)
+	}
+	if made, err := s.Step(ctx, admin.Company); err != nil || !made {
+		t.Fatal(err)
+	}
+	next, err := s.Desk(ctx, second, false, "", 0)
+	if err != nil || next.Offer == nil || next.Offer.TicketID != current.Offer.TicketID || !next.Offer.QueuedAt.Equal(current.Offer.QueuedAt) {
+		t.Fatal(next, err)
+	}
+	previous, err := s.Desk(ctx, first, false, "", 0)
+	if err != nil || previous.Offer != nil || previous.Presence.SkipsUsed != 1 {
+		t.Fatal(previous, err)
 	}
 }

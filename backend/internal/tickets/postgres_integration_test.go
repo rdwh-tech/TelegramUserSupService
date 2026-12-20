@@ -522,4 +522,54 @@ func TestDispatchAcceptAndRelease(t *testing.T) {
 			t.Fatal(q, n, err)
 		}
 	}
+
+	// The next reservation is revoked by a staff change without charging a skip.
+	if made, err := s.Step(ctx, co); err != nil || !made {
+		t.Fatal(made, err)
+	}
+	d, err = s.Desk(ctx, op, false, "", 0)
+	if err != nil || d.Offer == nil {
+		t.Fatal(d, err)
+	}
+	adminP := auth.Principal{User: auth.User{CompanyID: &co, ID: admin.ID, Role: auth.RoleAdmin}}
+	if _, err = mgmt.SetRole(ctx, adminP, op.ID, auth.RoleOperatorL2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Decide(ctx, op, uuid.New(), d.Offer.ID, true); err != dispatch.Denied {
+		t.Fatal(err)
+	}
+	op.Role = "operator_l2"
+	d, err = s.Desk(ctx, op, false, "", 0)
+	if err != nil || d.Offer != nil || d.Presence.Availability != "off_shift" || d.Presence.SkipsUsed != 0 {
+		t.Fatal(d, err)
+	}
+	exec("UPDATE tickets SET escalation_level='l2',status='in_progress',escalated_at=now(),updated_at=now() WHERE id=?", id)
+	exec("UPDATE ticket_cycles SET escalation_level='l2' WHERE ticket_id=?", id)
+	if _, err = s.Desk(ctx, op, false, "available", d.Presence.Version); err != nil {
+		t.Fatal(err)
+	}
+	if made, err := s.Step(ctx, co); err != nil || !made {
+		t.Fatal(made, err)
+	}
+	d, err = s.Desk(ctx, op, false, "", 0)
+	if err != nil || d.Offer == nil || d.Offer.Level != "l2" {
+		t.Fatal(d, err)
+	}
+	if _, err = s.Decide(ctx, op, uuid.New(), d.Offer.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Release(ctx, admin, uuid.New(), id, *assigned.AssignmentID, "stale"); err != dispatch.Fault("ASSIGNMENT_CHANGED") {
+		t.Fatal(err)
+	}
+	latest, err := svc.Get(ctx, adminP, id)
+	if err != nil || latest.AssignmentID == nil {
+		t.Fatal(latest, err)
+	}
+	if _, err = s.Release(ctx, admin, uuid.New(), id, *latest.AssignmentID, "test l2"); err != nil {
+		t.Fatal(err)
+	}
+	latest, err = svc.Get(ctx, adminP, id)
+	if err != nil || latest.AssignmentID != nil || latest.QueuedAt == nil || latest.Status != "in_progress" || latest.EscalationLevel != "l2" {
+		t.Fatal(latest, err)
+	}
 }
