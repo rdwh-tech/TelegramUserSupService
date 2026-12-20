@@ -108,6 +108,22 @@ class DialogHandlerTests(unittest.IsolatedAsyncioTestCase):
             file_size_bytes=1000,
         )
 
+    async def test_reserved_new_ticket_accepts_document(self):
+        from bot.services.api_client import StubApiClient
+
+        api = StubApiClient("company")
+        ticket = await api.create_ticket(123, 123, "client", "Client")
+        self.state.get_data.return_value = {"ticket_id": ticket["ticket_id"]}
+        message = make_message(document=NS(file_id="file-1", file_name="test.pdf",
+                                           file_size=20, mime_type="application/pdf"))
+        await active_dialog_message(message, self.state, api)
+        await active_dialog_message(message, self.state, api)
+        self.assertEqual(len(api.sent_messages), 1)
+        self.assertEqual(api.sent_messages[0]["telegram_message_id"], 100)
+        self.assertEqual(api.sent_messages[0]["ticket_id"], ticket["ticket_id"])
+        self.assertEqual(api.sent_messages[0]["ticket_status"], "new")
+        message.answer.assert_not_awaited()
+
     async def test_sticker_rejected(self):
         self.message.text = None
         self.message.sticker = NS(file_id="sticker")
