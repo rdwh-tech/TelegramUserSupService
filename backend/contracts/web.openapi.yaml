@@ -174,8 +174,8 @@ paths:
       requestBody:
         required: true
         content:
-          application/json: { schema: { type: object, required: [text], properties: { text: { type: string } } } }
-          multipart/form-data: { schema: { type: object, required: [text], properties: { text: { type: string, maxLength: 4000 }, files: { type: array, maxItems: 5, items: { type: string, format: binary } } } } }
+          application/json: { schema: { type: object, required: [text], properties: { format: { type: string, enum: [plain, md1] }, text: { type: string } } } }
+          multipart/form-data: { schema: { type: object, required: [text], properties: { format: { type: string, enum: [plain, md1] }, text: { type: string, maxLength: 4000 }, files: { type: array, maxItems: 5, items: { type: string, format: binary } } } } }
       responses: { '201': { description: Pending message, content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } } }, default: { $ref: '#/components/responses/Error' } }
   /attachments/{attachmentId}/file:
     parameters: [{ name: attachmentId, in: path, required: true, schema: { type: string, format: uuid } }]
@@ -231,6 +231,32 @@ components:
     Ticket: { description: Ticket, content: { application/json: { schema: { $ref: '#/components/schemas/Ticket' } } } }
     TicketList: { description: Array shape preserved for the existing client, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Ticket' } } } } }
   schemas:
+    Entity:
+      type: object
+      required:
+      - type
+      - offset
+      - length
+      properties:
+        type:
+          type: string
+          enum:
+          - bold
+          - italic
+          - strikethrough
+          - code
+          - pre
+          - text_link
+        offset:
+          type: integer
+          minimum: 0
+        length:
+          type: integer
+          minimum: 1
+        url:
+          type: string
+          pattern: "^https?://"
+          maxLength: 2048
     UserRole: { type: string, enum: [admin, operator_l1, operator_l2, unassigned_operator] }
     User:
       type: object
@@ -307,14 +333,15 @@ components:
       properties:
         frt: { $ref: '#/components/schemas/SLATimerInfo' }
         ttr: { $ref: '#/components/schemas/SLATimerInfo' }
-    Message: { type: object, required: [id, ticketId, senderType, text, isDelivered, createdAt], properties: { id: { type: string, format: uuid }, ticketId: { type: string, format: uuid }, senderType: { type: string, enum: [client, operator, system] }, senderUserId: { type: string, format: uuid, nullable: true }, senderName: { type: string, nullable: true }, text: { type: string }, attachments: { type: array, items: { $ref: '#/components/schemas/Attachment' } }, isDelivered: { type: boolean }, createdAt: { type: string, format: date-time } } }
+    Message: { type: object, required: [id, ticketId, senderType, text, isDelivered, createdAt], properties: { entities: { type: array, items: { $ref: '#/components/schemas/Entity' } }, id: { type: string, format: uuid }, ticketId: { type: string, format: uuid }, senderType: { type: string, enum: [client, operator, system] }, senderUserId: { type: string, format: uuid, nullable: true }, senderName: { type: string, nullable: true }, text: { type: string }, attachments: { type: array, items: { $ref: '#/components/schemas/Attachment' } }, isDelivered: { type: boolean }, createdAt: { type: string, format: date-time } } }
     TicketStatusChange: { type: object, required: [id, ticketId, newStatus, triggerType, createdAt], properties: { id: { type: string, format: uuid }, ticketId: { type: string, format: uuid }, oldStatus: { type: string, nullable: true }, newStatus: { type: string }, changedByUserId: { type: string, format: uuid, nullable: true }, triggerType: { type: string }, comment: { type: string, nullable: true }, createdAt: { type: string, format: date-time } } }
     StaffMember: { type: object, required: [id, login, fullName, role, isBlocked, createdAt], properties: { id: { type: string, format: uuid }, login: { type: string }, fullName: { type: string }, role: { type: string, enum: [admin, operator_l1, operator_l2] }, activeTicketId: { type: string, format: uuid, nullable: true }, activeTicketNumber: { type: integer, nullable: true }, isBlocked: { type: boolean }, createdAt: { type: string, format: date-time } } }
-    CreateBroadcast: { type: object, required: [messageText], additionalProperties: false, properties: { messageText: { type: string, minLength: 1, maxLength: 20000 } } }
+    CreateBroadcast: { type: object, required: [messageText], additionalProperties: false, properties: { format: { type: string, enum: [plain, md1] }, messageText: { type: string, minLength: 1, maxLength: 20000 } } }
     BroadcastCampaign:
       type: object
       required: [id, companyId, messageText, status, totalRecipients, sentCount, failedCount, startedAt, completedAt, createdAt]
       properties:
+        entities: { type: array, items: { $ref: '#/components/schemas/Entity' } }
         id: { type: string, format: uuid }
         companyId: { type: string, format: uuid }
         messageText: { type: string }
@@ -326,13 +353,13 @@ components:
         completedAt: { type: string, format: date-time, nullable: true }
         createdAt: { type: string, format: date-time }
     Attachment: { type: object, required: [id, messageId, fileType, fileUrl, fileName, fileSizeBytes], properties: { id: { type: string, format: uuid }, messageId: { type: string, format: uuid }, fileType: { type: string, enum: [photo, document] }, fileUrl: { type: string }, fileName: { type: string }, fileSizeBytes: { type: integer } } }
-    BotConfig: { type: object, required: [id, companyId, botToken, botUsername, welcomeMessage, isConnected, createdAt, updatedAt], properties: { id: { type: string, format: uuid }, companyId: { type: string, format: uuid }, botToken: { type: string, description: Masked value only }, botUsername: { type: string, nullable: true }, welcomeMessage: { type: string }, isConnected: { type: boolean }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time } } }
-    UpdateBotConfig: { type: object, properties: { botToken: { type: string, format: password, writeOnly: true }, welcomeMessage: { type: string } } }
+    BotConfig: { type: object, required: [id, companyId, botToken, botUsername, welcomeMessage, isConnected, createdAt, updatedAt], properties: { entities: { type: array, items: { $ref: '#/components/schemas/Entity' } }, format: { type: string, enum: [plain, md1] }, source: { type: string }, id: { type: string, format: uuid }, companyId: { type: string, format: uuid }, botToken: { type: string, description: Masked value only }, botUsername: { type: string, nullable: true }, welcomeMessage: { type: string }, isConnected: { type: boolean }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time } } }
+    UpdateBotConfig: { type: object, properties: { format: { type: string, enum: [plain, md1] }, botToken: { type: string, format: password, writeOnly: true }, welcomeMessage: { type: string } } }
     DaySchedule: { type: object, required: [id, companyId, dayOfWeek, isWorkingDay, startTime, endTime, timezone], properties: { id: { type: string, format: uuid }, companyId: { type: string, format: uuid }, dayOfWeek: { type: integer, minimum: 1, maximum: 7 }, isWorkingDay: { type: boolean }, startTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', nullable: true }, endTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', nullable: true }, timezone: { type: string } } }
     UpdateDaySchedule: { type: object, required: [dayOfWeek, isWorkingDay], properties: { dayOfWeek: { type: integer, minimum: 1, maximum: 7 }, isWorkingDay: { type: boolean }, startTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', nullable: true }, endTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', nullable: true } } }
     SLAPolicy: { type: object, required: [id, companyId, version, frtLimitMinutesL1, ttrLimitMinutesL1, artLimitMinutesL1, frtLimitMinutesL2, ttrLimitMinutesL2, artLimitMinutesL2, isActive, createdAt], properties: { id: { type: string, format: uuid }, companyId: { type: string, format: uuid }, version: { type: integer }, frtLimitMinutesL1: { type: integer }, ttrLimitMinutesL1: { type: integer }, artLimitMinutesL1: { type: integer }, frtLimitMinutesL2: { type: integer }, ttrLimitMinutesL2: { type: integer }, artLimitMinutesL2: { type: integer }, isActive: { type: boolean }, createdAt: { type: string, format: date-time } } }
     UpdateSLAPolicy: { type: object, required: [frtLimitMinutesL1, ttrLimitMinutesL1], properties: { frtLimitMinutesL1: { type: integer, minimum: 1 }, ttrLimitMinutesL1: { type: integer, minimum: 1 }, frtLimitMinutesL2: { type: integer, minimum: 1 }, ttrLimitMinutesL2: { type: integer, minimum: 1 } } }
-    FAQ: { type: object, required: [id, companyId, question, answer, sortOrder, isActive, createdAt, updatedAt], properties: { id: { type: string, format: uuid }, companyId: { type: string, format: uuid }, question: { type: string }, answer: { type: string }, sortOrder: { type: integer }, isActive: { type: boolean }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time } } }
-    CreateFAQ: { type: object, required: [question, answer], properties: { question: { type: string, minLength: 1 }, answer: { type: string, minLength: 1 }, sortOrder: { type: integer } } }
-    UpdateFAQ: { type: object, properties: { question: { type: string, minLength: 1 }, answer: { type: string, minLength: 1 }, sortOrder: { type: integer }, isActive: { type: boolean } } }
+    FAQ: { type: object, required: [id, companyId, question, answer, sortOrder, isActive, createdAt, updatedAt], properties: { entities: { type: array, items: { $ref: '#/components/schemas/Entity' } }, format: { type: string, enum: [plain, md1] }, source: { type: string }, id: { type: string, format: uuid }, companyId: { type: string, format: uuid }, question: { type: string }, answer: { type: string }, sortOrder: { type: integer }, isActive: { type: boolean }, createdAt: { type: string, format: date-time }, updatedAt: { type: string, format: date-time } } }
+    CreateFAQ: { type: object, required: [question, answer], properties: { format: { type: string, enum: [plain, md1] }, question: { type: string, minLength: 1 }, answer: { type: string, minLength: 1 }, sortOrder: { type: integer } } }
+    UpdateFAQ: { type: object, properties: { format: { type: string, enum: [plain, md1] }, question: { type: string, minLength: 1 }, answer: { type: string, minLength: 1 }, sortOrder: { type: integer }, isActive: { type: boolean } } }
     ErrorEnvelope: { type: object, required: [error], properties: { error: { type: object, required: [code, message, request_id], properties: { code: { type: string }, message: { type: string }, details: { nullable: true }, request_id: { type: string, format: uuid } } } } }

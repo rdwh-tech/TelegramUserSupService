@@ -1,6 +1,7 @@
 package messages
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -28,6 +29,8 @@ type Ticket struct {
 }
 
 type Message struct {
+	Entities json.RawMessage
+
 	ID, TicketID      uuid.UUID
 	SenderType        string
 	SenderUserID      *uuid.UUID

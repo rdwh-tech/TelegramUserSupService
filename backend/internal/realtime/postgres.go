@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -84,7 +85,7 @@ func (r *PostgresRepository) Message(ctx context.Context, companyID, messageID u
 			return r.failure(ctx, "load attachments", e)
 		}
 		result = Message{ID: row.ID, TicketID: row.TicketID, SenderType: string(row.SenderType), SenderUserID: row.SenderUserID,
-			Content: row.Content, DeliveryStatus: string(row.DeliveryStatus), CreatedAt: row.CreatedAt,
+			Content: row.Content, Entities: json.RawMessage(row.Entities), DeliveryStatus: string(row.DeliveryStatus), CreatedAt: row.CreatedAt,
 			Attachments: make([]Attachment, 0, len(attachments))}
 		for _, a := range attachments {
 			name := ""

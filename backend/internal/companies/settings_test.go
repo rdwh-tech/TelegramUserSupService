@@ -186,13 +186,13 @@ func TestSettingsServiceRejectsInvalidInputAndUnauthorizedWrites(t *testing.T) {
 	}
 	operator := admin
 	operator.User.Role = auth.RoleOperatorL1
-	if _, err := service.CreateFAQ(context.Background(), operator, "Q", "A", 0); !errors.Is(err, auth.ErrAccessDenied) {
+	if _, err := service.CreateFAQ(context.Background(), operator, "Q", "A", 0, "plain"); !errors.Is(err, auth.ErrAccessDenied) {
 		t.Fatalf("operator error=%v", err)
 	}
 	if _, err := service.UpdateBotSettings(context.Background(), operator, BotSettingsPatch{WelcomeMessage: ptr("Hello")}); !errors.Is(err, auth.ErrAccessDenied) {
 		t.Fatalf("operator settings error=%v", err)
 	}
-	if _, err := service.CreateFAQ(context.Background(), admin, " ", "Answer", 0); !errors.Is(err, ErrSettingsValidation) {
+	if _, err := service.CreateFAQ(context.Background(), admin, " ", "Answer", 0, "plain"); !errors.Is(err, ErrSettingsValidation) {
 		t.Fatalf("empty question error=%v", err)
 	}
 	if len(repo.faqs) != 0 {
@@ -207,7 +207,7 @@ func TestSettingsServiceRejectsInvalidInputAndUnauthorizedWrites(t *testing.T) {
 
 func TestSettingsServiceFAQAndBotReads(t *testing.T) {
 	service, repo, _, admin := settingsFixture(t)
-	created, err := service.CreateFAQ(context.Background(), admin, " Question ", " Answer ", 3)
+	created, err := service.CreateFAQ(context.Background(), admin, " Question ", " Answer ", 3, "plain")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/richtext"
 	"log/slog"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -37,18 +37,22 @@ func adminCompany(p auth.Principal) (uuid.UUID, error) {
 	return *p.User.CompanyID, nil
 }
 
-func (s *Service) Create(ctx context.Context, principal auth.Principal, requestKey uuid.UUID, message string) (Campaign, bool, error) {
+func (s *Service) Create(ctx context.Context, principal auth.Principal, requestKey uuid.UUID, message, format string) (Campaign, bool, error) {
 	companyID, err := adminCompany(principal)
 	if err != nil {
 		return Campaign{}, false, err
 	}
-	message = strings.TrimSpace(message)
+	doc, err := richtext.Parse(message, format, 20000)
+	if err != nil {
+		return Campaign{}, false, err
+	}
+	message = doc.Text
 	if requestKey == uuid.Nil || message == "" || utf8.RuneCountInString(message) > 20000 {
 		return Campaign{}, false, ErrValidation
 	}
 	now := s.now()
 	campaign := Campaign{ID: uuid.New(), CompanyID: companyID, CreatedByUserID: principal.User.ID,
-		RequestKey: requestKey, MessageText: message, Status: "in_progress", StartedAt: now, CreatedAt: now}
+		RequestKey: requestKey, MessageText: message, Source: doc.Source, Entities: doc.JSON(), Status: "in_progress", StartedAt: now, CreatedAt: now}
 	created := false
 	err = s.repo.WithinCompany(ctx, companyID, func(repo Repository) error {
 		var e error
@@ -61,7 +65,7 @@ func (s *Service) Create(ctx context.Context, principal auth.Principal, requestK
 			if e != nil {
 				return e
 			}
-			if campaign.MessageText != message {
+			if campaign.MessageText != message || !sameSource(campaign.Source, doc.Source) {
 				return ErrConflict
 			}
 			return nil
@@ -73,7 +77,7 @@ func (s *Service) Create(ctx context.Context, principal auth.Principal, requestK
 		if e = repo.SetTotal(ctx, companyID, campaign.ID, campaign.TotalRecipients); e != nil {
 			return e
 		}
-		payload, e := json.Marshal(map[string]any{"campaign_id": campaign.ID, "message_text": message,
+		payload, e := json.Marshal(map[string]any{"campaign_id": campaign.ID, "message_text": message, "entities": doc.Entities,
 			"total_recipients": campaign.TotalRecipients})
 		if e != nil {
 			return e
@@ -93,6 +97,7 @@ func (s *Service) Create(ctx context.Context, principal auth.Principal, requestK
 	return campaign, created, nil
 }
 
+func sameSource(a, b *string) bool { return a == b || a != nil && b != nil && *a == *b }
 func (s *Service) Get(ctx context.Context, principal auth.Principal, campaignID uuid.UUID) (Campaign, error) {
 	companyID, err := adminCompany(principal)
 	if err != nil {

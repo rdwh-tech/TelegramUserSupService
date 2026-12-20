@@ -6,6 +6,32 @@ info:
 paths: {}
 components:
   schemas:
+    Entity:
+      type: object
+      required:
+      - type
+      - offset
+      - length
+      properties:
+        type:
+          type: string
+          enum:
+          - bold
+          - italic
+          - strikethrough
+          - code
+          - pre
+          - text_link
+        offset:
+          type: integer
+          minimum: 0
+        length:
+          type: integer
+          minimum: 1
+        url:
+          type: string
+          pattern: "^https?://"
+          maxLength: 2048
     UUID: { type: string, format: uuid }
     Timestamp: { type: string, format: date-time }
     Status: { type: string, enum: [new, in_progress, waiting_client, closed] }
@@ -48,6 +74,7 @@ components:
       type: object
       required: [message_id, ticket_id, ticket_number, telegram_chat_id, content, attachments, created_at]
       properties:
+        entities: { type: array, items: { $ref: '#/components/schemas/Entity' } }
         message_id: { $ref: '#/components/schemas/UUID' }
         ticket_id: { $ref: '#/components/schemas/UUID' }
         ticket_number: { type: integer }
@@ -125,6 +152,7 @@ components:
       type: object
       required: [campaign_id, message_text, total_recipients]
       properties:
+        entities: { type: array, items: { $ref: '#/components/schemas/Entity' } }
         campaign_id: { $ref: '#/components/schemas/UUID' }
         message_text: { type: string }
         total_recipients: { type: integer, minimum: 0 }

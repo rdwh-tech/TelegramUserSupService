@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/richtext"
 	"log/slog"
 	"strings"
 	"time"
@@ -27,6 +28,9 @@ var (
 )
 
 type BotSettings struct {
+	Entities json.RawMessage
+	Source   *string
+
 	ID              uuid.UUID
 	CompanyID       uuid.UUID
 	TokenHash       string
@@ -39,6 +43,9 @@ type BotSettings struct {
 }
 
 type FAQ struct {
+	Entities json.RawMessage
+	Source   *string
+
 	ID        uuid.UUID
 	CompanyID uuid.UUID
 	Question  string
@@ -50,6 +57,7 @@ type FAQ struct {
 }
 
 type FAQPatch struct {
+	Format    string
 	Question  *string
 	Answer    *string
 	SortOrder *int
@@ -57,11 +65,14 @@ type FAQPatch struct {
 }
 
 type BotSettingsPatch struct {
+	Format         string
 	Token          *string
 	WelcomeMessage *string
 }
 
 type BotPublicConfig struct {
+	Entities json.RawMessage
+
 	CompanyID        uuid.UUID
 	CompanyName      string
 	IsCompanyActive  bool
@@ -151,11 +162,18 @@ func (s *SettingsService) UpdateBotSettings(ctx context.Context, p auth.Principa
 	if err != nil {
 		return BotSettings{}, err
 	}
-	if patch.Token == nil && patch.WelcomeMessage == nil {
+	if patch.WelcomeMessage == nil && (patch.Token == nil || patch.Format != "") {
 		return BotSettings{}, ErrSettingsValidation
 	}
-	if patch.WelcomeMessage != nil && (strings.TrimSpace(*patch.WelcomeMessage) == "" || utf8.RuneCountInString(*patch.WelcomeMessage) > 4000) {
+	if patch.WelcomeMessage != nil && (strings.TrimSpace(*patch.WelcomeMessage) == "") {
 		return BotSettings{}, ErrSettingsValidation
+	}
+	var welcome richtext.Document
+	if patch.WelcomeMessage != nil {
+		welcome, err = richtext.Parse(*patch.WelcomeMessage, patch.Format, 4000)
+		if err != nil {
+			return BotSettings{}, err
+		}
 	}
 	var encrypted []byte
 	var tokenHash, username string
@@ -194,8 +212,13 @@ func (s *SettingsService) UpdateBotSettings(ctx context.Context, p auth.Principa
 			}
 			current.TokenHash, current.TokenCiphertext, current.Username, current.IsConnected = tokenHash, encrypted, &username, true
 		}
-		if patch.WelcomeMessage != nil && *patch.WelcomeMessage != current.WelcomeMessage {
-			current.WelcomeMessage = *patch.WelcomeMessage
+		oldSource, oldFormat := richtext.Editable(current.WelcomeMessage, current.Source)
+		newSource, newFormat := richtext.Editable(welcome.Text, welcome.Source)
+		changedStyle := patch.Format != "" && (oldFormat != newFormat || oldSource != newSource)
+		if patch.WelcomeMessage != nil && (welcome.Text != current.WelcomeMessage || changedStyle) {
+			current.WelcomeMessage = welcome.Text
+			current.Source = welcome.Source
+			current.Entities = welcome.JSON()
 			changed = append(changed, "welcome_message")
 		}
 		if len(changed) == 0 && !tokenChanged {
@@ -316,7 +339,7 @@ func (s *SettingsService) BotConfig(ctx context.Context, companyID uuid.UUID) (B
 			return err
 		}
 		out = BotPublicConfig{CompanyID: companyID, CompanyName: company.Name, IsCompanyActive: company.IsActive,
-			WelcomeMessage: cfg.WelcomeMessage, AttachmentLimits: AttachmentLimits{MaxFileSizeBytes: 20 * 1024 * 1024,
+			WelcomeMessage: cfg.WelcomeMessage, Entities: cfg.Entities, AttachmentLimits: AttachmentLimits{MaxFileSizeBytes: 20 * 1024 * 1024,
 				PhotoMIMETypes: []string{"image/jpeg", "image/png", "image/webp"}, DocumentExtensions: []string{".pdf", ".docx", ".txt", ".zip"}}, UpdatedAt: cfg.UpdatedAt}
 		return nil
 	})
@@ -355,17 +378,21 @@ func validateFAQ(question, answer string, order int) error {
 	return nil
 }
 
-func (s *SettingsService) CreateFAQ(ctx context.Context, p auth.Principal, question, answer string, order int) (FAQ, error) {
+func (s *SettingsService) CreateFAQ(ctx context.Context, p auth.Principal, question, answer string, order int, format string) (FAQ, error) {
 	id, err := companyFor(p, true)
 	if err != nil {
 		return FAQ{}, err
 	}
-	question, answer = strings.TrimSpace(question), strings.TrimSpace(answer)
+	doc, err := richtext.Parse(answer, format, 10000)
+	if err != nil {
+		return FAQ{}, err
+	}
+	question, answer = strings.TrimSpace(question), doc.Text
 	if err = validateFAQ(question, answer, order); err != nil {
 		return FAQ{}, err
 	}
 	now := s.now()
-	faq := FAQ{ID: uuid.New(), CompanyID: id, Question: question, Answer: answer, SortOrder: order, IsActive: true, CreatedAt: now, UpdatedAt: now}
+	faq := FAQ{ID: uuid.New(), CompanyID: id, Question: question, Answer: answer, Source: doc.Source, Entities: doc.JSON(), SortOrder: order, IsActive: true, CreatedAt: now, UpdatedAt: now}
 	err = s.repo.WithinCompany(ctx, id, func(repo SettingsRepository) error {
 		if e := repo.CreateFAQ(ctx, faq); e != nil {
 			return e
@@ -386,7 +413,7 @@ func (s *SettingsService) UpdateFAQ(ctx context.Context, p auth.Principal, faqID
 	if err != nil {
 		return FAQ{}, err
 	}
-	if faqID == uuid.Nil || patch.Question == nil && patch.Answer == nil && patch.SortOrder == nil && patch.IsActive == nil {
+	if patch.Format != "" && patch.Answer == nil || faqID == uuid.Nil || patch.Question == nil && patch.Answer == nil && patch.SortOrder == nil && patch.IsActive == nil {
 		return FAQ{}, ErrSettingsValidation
 	}
 	var result FAQ
@@ -398,8 +425,14 @@ func (s *SettingsService) UpdateFAQ(ctx context.Context, p auth.Principal, faqID
 		if patch.Question != nil {
 			faq.Question = strings.TrimSpace(*patch.Question)
 		}
-		if patch.Answer != nil {
-			faq.Answer = strings.TrimSpace(*patch.Answer)
+		if patch.Answer != nil && (patch.Format != "" || *patch.Answer != faq.Answer) {
+			doc, parseErr := richtext.Parse(*patch.Answer, patch.Format, 10000)
+			if parseErr != nil {
+				return parseErr
+			}
+			faq.Answer = doc.Text
+			faq.Entities = doc.JSON()
+			faq.Source = doc.Source
 		}
 		if patch.SortOrder != nil {
 			faq.SortOrder = *patch.SortOrder

@@ -57,7 +57,7 @@ func (s *settingsServiceStub) UpdateBotSettings(_ context.Context, _ auth.Princi
 func (s *settingsServiceStub) ListFAQs(context.Context, auth.Principal) ([]companies.FAQ, error) {
 	return []companies.FAQ{s.faq}, s.err
 }
-func (s *settingsServiceStub) CreateFAQ(_ context.Context, _ auth.Principal, q, a string, order int) (companies.FAQ, error) {
+func (s *settingsServiceStub) CreateFAQ(_ context.Context, _ auth.Principal, q, a string, order int, _ string) (companies.FAQ, error) {
 	s.faq.Question, s.faq.Answer, s.faq.SortOrder = q, a, order
 	return s.faq, s.err
 }

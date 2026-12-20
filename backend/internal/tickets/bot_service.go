@@ -43,7 +43,9 @@ func (s *Service) CreateBotTicket(ctx context.Context, companyID uuid.UUID, in C
 	canonical, _ := json.Marshal(struct {
 		UserID, ChatID     int64
 		Username, FullName *string
-	}{in.TelegramUserID, in.TelegramChatID, in.Username, in.FullName})
+		FirstName          *string `json:",omitempty"`
+		FirstNameSet       bool    `json:",omitempty"`
+	}{in.TelegramUserID, in.TelegramChatID, in.Username, in.FullName, in.FirstName, in.FirstNameSet})
 	hash := sha256.Sum256(canonical)
 	requestHash := hex.EncodeToString(hash[:])
 	var result BotTicketResult
@@ -128,10 +130,10 @@ func normalizeClientInput(in *ClientInput) error {
 	if in == nil || in.TelegramUserID <= 0 || in.TelegramChatID <= 0 || in.FullName == nil {
 		return ErrValidation
 	}
-	for _, field := range []*string{in.Username, in.FullName} {
+	for _, field := range []*string{in.Username, in.FullName, in.FirstName} {
 		if field != nil {
 			*field = strings.TrimSpace(*field)
-			if utf8.RuneCountInString(*field) > 255 {
+			if (field == in.FirstName && *field == "") || utf8.RuneCountInString(*field) > 255 {
 				return ErrValidation
 			}
 		}

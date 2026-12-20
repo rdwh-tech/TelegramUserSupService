@@ -92,7 +92,7 @@ func TestPostgresCampaignSnapshotProgressAndIsolation(t *testing.T) {
 	principal := admin(companyID)
 	principal.User.ID = adminID
 	key := uuid.New()
-	campaign, created, err := service.Create(context.Background(), principal, key, "Important update")
+	campaign, created, err := service.Create(context.Background(), principal, key, "**Important update**", "md1")
 	if err != nil || !created || campaign.TotalRecipients != 2 {
 		t.Fatalf("campaign: %+v created=%v err=%v", campaign, created, err)
 	}
@@ -131,7 +131,10 @@ func TestPostgresCampaignSnapshotProgressAndIsolation(t *testing.T) {
 	}); err == nil {
 		t.Fatal("other tenant inserted recipient into campaign")
 	}
-	replayed, created, err := service.Create(context.Background(), principal, key, "Important update")
+	if _, _, conflict := service.Create(context.Background(), principal, key, "Important update", "plain"); !errors.Is(conflict, ErrConflict) {
+		t.Fatalf("expected format conflict: %v", conflict)
+	}
+	replayed, created, err := service.Create(context.Background(), principal, key, "**Important update**", "md1")
 	if err != nil || created || replayed.ID != campaign.ID {
 		t.Fatalf("replay: %+v created=%v err=%v", replayed, created, err)
 	}
@@ -159,9 +162,11 @@ func TestPostgresCampaignSnapshotProgressAndIsolation(t *testing.T) {
 		t.Fatalf("requested events: %+v", events)
 	}
 	var payload struct {
-		Total int `json:"total_recipients"`
+		Total    int              `json:"total_recipients"`
+		Text     string           `json:"message_text"`
+		Entities []map[string]any `json:"entities"`
 	}
-	if err = json.Unmarshal(events[0].Payload, &payload); err != nil || payload.Total != 2 {
+	if err = json.Unmarshal(events[0].Payload, &payload); err != nil || payload.Total != 2 || payload.Text != "Important update" || len(payload.Entities) != 1 || payload.Entities[0]["type"] != "bold" {
 		t.Fatalf("event payload: %+v %v", payload, err)
 	}
 }
@@ -196,7 +201,7 @@ func TestConcurrentCampaignCreationReusesRequestKey(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		go func() {
 			<-started
-			campaign, created, err := service.Create(context.Background(), principal, key, "Only once")
+			campaign, created, err := service.Create(context.Background(), principal, key, "Only once", "plain")
 			results <- result{campaign, created, err}
 		}()
 	}

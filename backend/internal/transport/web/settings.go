@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/richtext"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -21,7 +22,7 @@ type SettingsService interface {
 	GetBotSettings(context.Context, auth.Principal) (companies.BotSettings, error)
 	UpdateBotSettings(context.Context, auth.Principal, companies.BotSettingsPatch) (companies.BotSettings, error)
 	ListFAQs(context.Context, auth.Principal) ([]companies.FAQ, error)
-	CreateFAQ(context.Context, auth.Principal, string, string, int) (companies.FAQ, error)
+	CreateFAQ(context.Context, auth.Principal, string, string, int, string) (companies.FAQ, error)
 	UpdateFAQ(context.Context, auth.Principal, uuid.UUID, companies.FAQPatch) (companies.FAQ, error)
 	DeleteFAQ(context.Context, auth.Principal, uuid.UUID) error
 }
@@ -42,16 +43,18 @@ func (h *Handler) settingsRoutes(r chi.Router) {
 }
 
 func botSettingsDTO(v companies.BotSettings) map[string]any {
+	source, format := richtext.Editable(v.WelcomeMessage, v.Source)
 	masked := ""
 	if v.TokenHash != "" {
 		masked = "********"
 	}
 	return map[string]any{"id": v.ID, "companyId": v.CompanyID, "botToken": masked, "botUsername": v.Username,
-		"welcomeMessage": v.WelcomeMessage, "isConnected": v.IsConnected, "createdAt": v.CreatedAt, "updatedAt": v.UpdatedAt}
+		"welcomeMessage": v.WelcomeMessage, "entities": v.Entities, "format": format, "source": source, "isConnected": v.IsConnected, "createdAt": v.CreatedAt, "updatedAt": v.UpdatedAt}
 }
 
 func faqDTO(v companies.FAQ) map[string]any {
-	return map[string]any{"id": v.ID, "companyId": v.CompanyID, "question": v.Question, "answer": v.Answer,
+	source, format := richtext.Editable(v.Answer, v.Source)
+	return map[string]any{"id": v.ID, "companyId": v.CompanyID, "question": v.Question, "answer": v.Answer, "entities": v.Entities, "format": format, "source": source,
 		"sortOrder": v.SortOrder, "isActive": v.IsActive, "createdAt": v.CreatedAt, "updatedAt": v.UpdatedAt}
 }
 
@@ -66,6 +69,7 @@ func (h *Handler) getBotSettings(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) updateBotSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Format         string  `json:"format"`
 		BotToken       *string `json:"botToken"`
 		WelcomeMessage *string `json:"welcomeMessage"`
 	}
@@ -73,7 +77,7 @@ func (h *Handler) updateBotSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	result, err := h.settings.UpdateBotSettings(r.Context(), principal(r), companies.BotSettingsPatch{Token: in.BotToken, WelcomeMessage: in.WelcomeMessage})
+	result, err := h.settings.UpdateBotSettings(r.Context(), principal(r), companies.BotSettingsPatch{Format: in.Format, Token: in.BotToken, WelcomeMessage: in.WelcomeMessage})
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -96,6 +100,7 @@ func (h *Handler) listFAQs(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) createFAQ(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Format    string `json:"format"`
 		Question  string `json:"question"`
 		Answer    string `json:"answer"`
 		SortOrder int    `json:"sortOrder"`
@@ -104,7 +109,7 @@ func (h *Handler) createFAQ(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	result, err := h.settings.CreateFAQ(r.Context(), principal(r), in.Question, in.Answer, in.SortOrder)
+	result, err := h.settings.CreateFAQ(r.Context(), principal(r), in.Question, in.Answer, in.SortOrder, in.Format)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -127,6 +132,7 @@ func (h *Handler) updateFAQ(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
+		Format    string  `json:"format"`
 		Question  *string `json:"question"`
 		Answer    *string `json:"answer"`
 		SortOrder *int    `json:"sortOrder"`
@@ -136,7 +142,7 @@ func (h *Handler) updateFAQ(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	result, err := h.settings.UpdateFAQ(r.Context(), principal(r), id, companies.FAQPatch{Question: in.Question, Answer: in.Answer, SortOrder: in.SortOrder, IsActive: in.IsActive})
+	result, err := h.settings.UpdateFAQ(r.Context(), principal(r), id, companies.FAQPatch{Format: in.Format, Question: in.Question, Answer: in.Answer, SortOrder: in.SortOrder, IsActive: in.IsActive})
 	if err != nil {
 		writeError(w, r, err)
 		return

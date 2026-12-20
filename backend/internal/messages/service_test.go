@@ -243,7 +243,7 @@ func TestOperatorFileOnlyDoesNotCompleteFirstResponse(t *testing.T) {
 	store := &fakeStore{data: map[uuid.UUID][]byte{}}
 	s.SetFileStore(store)
 	pdf := []byte("%PDF-1.7\nbody")
-	msg, err := s.SendOperatorWithFiles(context.Background(), p, r.ticket.ID, nil, []Upload{{FileName: "report.pdf", Data: pdf}})
+	msg, err := s.SendOperatorWithFiles(context.Background(), p, r.ticket.ID, nil, []Upload{{FileName: "report.pdf", Data: pdf}}, "plain")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,5 +323,24 @@ func TestClosedTicketReadScope(t *testing.T) {
 	ticket.Status = "in_progress"
 	if canRead(p, ticket) {
 		t.Fatal("unassigned active conversation exposed")
+	}
+}
+
+func TestFormattedEventIsolation(t *testing.T) {
+	s, r, p := fixture(t)
+	source := "** hello **"
+	msg, e := s.SendOperatorWithFiles(context.Background(), p, r.ticket.ID, &source, nil, "md1")
+	if e != nil || msg.Content == nil || *msg.Content != " hello " || len(r.events) != 2 {
+		t.Fatal(msg, e)
+	}
+	var bot, analytics map[string]any
+	if err := json.Unmarshal(r.events[0].Payload, &analytics); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(r.events[1].Payload, &bot); err != nil {
+		t.Fatal(err)
+	}
+	if analytics["content"] != nil || analytics["entities"] != nil || analytics["has_text"] != true || bot["entities"] == nil || bot["content"] != " hello " {
+		t.Fatal(bot, analytics)
 	}
 }

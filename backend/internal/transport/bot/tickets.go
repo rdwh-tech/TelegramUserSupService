@@ -17,6 +17,16 @@ import (
 	"github.com/rdwh-tech/TelegramUserSupService/internal/transport/httpjson"
 )
 
+type optionalName struct {
+	Value *string
+	Set   bool
+}
+
+func (n *optionalName) UnmarshalJSON(data []byte) error {
+	n.Set = true
+	return json.Unmarshal(data, &n.Value)
+}
+
 type TicketService interface {
 	AuthenticateBot(context.Context, string) (uuid.UUID, error)
 	UpsertBotClient(context.Context, uuid.UUID, tickets.ClientInput) (tickets.BotClientResult, error)
@@ -86,9 +96,10 @@ func (h *Handler) upsertClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		TelegramChatID int64   `json:"telegram_chat_id"`
-		Username       *string `json:"username"`
-		FullName       *string `json:"full_name"`
+		TelegramChatID int64        `json:"telegram_chat_id"`
+		Username       *string      `json:"username"`
+		FullName       *string      `json:"full_name"`
+		FirstName      optionalName `json:"first_name"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := decode(r, &body); err != nil {
@@ -96,7 +107,7 @@ func (h *Handler) upsertClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.service.UpsertBotClient(r.Context(), companyID, tickets.ClientInput{
-		TelegramUserID: id, TelegramChatID: body.TelegramChatID, Username: body.Username, FullName: body.FullName})
+		TelegramUserID: id, TelegramChatID: body.TelegramChatID, Username: body.Username, FullName: body.FullName, FirstName: body.FirstName.Value, FirstNameSet: body.FirstName.Set})
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -149,10 +160,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		TelegramUserID int64   `json:"telegram_user_id"`
-		TelegramChatID int64   `json:"telegram_chat_id"`
-		Username       *string `json:"username"`
-		FullName       *string `json:"full_name"`
+		TelegramUserID int64        `json:"telegram_user_id"`
+		TelegramChatID int64        `json:"telegram_chat_id"`
+		Username       *string      `json:"username"`
+		FullName       *string      `json:"full_name"`
+		FirstName      optionalName `json:"first_name"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := decode(r, &body); err != nil {
@@ -161,7 +173,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.service.CreateBotTicket(r.Context(), companyID, tickets.CreateInput{ClientInput: tickets.ClientInput{
 		TelegramUserID: body.TelegramUserID, TelegramChatID: body.TelegramChatID, Username: body.Username,
-		FullName: body.FullName}, IdempotencyKey: key})
+		FullName: body.FullName, FirstName: body.FirstName.Value, FirstNameSet: body.FirstName.Set}, IdempotencyKey: key})
 	if err != nil {
 		writeError(w, r, err)
 		return

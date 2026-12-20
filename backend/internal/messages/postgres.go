@@ -2,8 +2,10 @@ package messages
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"gorm.io/datatypes"
 	"log/slog"
 	"time"
 
@@ -69,7 +71,7 @@ func (r *PostgresRepository) Ticket(ctx context.Context, companyID, ticketID uui
 
 func mapMessage(row models.TicketMessage) Message {
 	result := Message{ID: row.ID, TicketID: row.TicketID, SenderType: string(row.SenderType), SenderUserID: row.SenderUserID,
-		TelegramMessageID: row.TelegramMessageID, Content: row.Content, DeliveryStatus: string(row.DeliveryStatus), CreatedAt: row.CreatedAt,
+		TelegramMessageID: row.TelegramMessageID, Content: row.Content, Entities: json.RawMessage(row.Entities), DeliveryStatus: string(row.DeliveryStatus), CreatedAt: row.CreatedAt,
 		Attachments: make([]Attachment, 0, len(row.Attachments))}
 	for _, a := range row.Attachments {
 		name, location := "", ""
@@ -131,7 +133,7 @@ func (r *PostgresRepository) ByTelegramID(ctx context.Context, ticketID uuid.UUI
 
 func (r *PostgresRepository) Create(ctx context.Context, msg Message) error {
 	row := models.TicketMessage{ID: msg.ID, TicketID: msg.TicketID, SenderType: models.MessageSenderType(msg.SenderType),
-		SenderUserID: msg.SenderUserID, TelegramMessageID: msg.TelegramMessageID, Content: msg.Content,
+		SenderUserID: msg.SenderUserID, TelegramMessageID: msg.TelegramMessageID, Content: msg.Content, Entities: datatypes.JSON(msg.Entities),
 		DeliveryStatus: models.MessageDeliveryStatus(msg.DeliveryStatus), CreatedAt: msg.CreatedAt}
 	if err := r.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return r.failure(ctx, "create message", err)
