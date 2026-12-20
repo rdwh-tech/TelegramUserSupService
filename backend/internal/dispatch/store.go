@@ -69,8 +69,9 @@ const (
 )
 
 type Service struct {
-	db    *gorm.DB
-	clock func() time.Time
+	assign, release Transition
+	db              *gorm.DB
+	clock           func() time.Time
 }
 
 func New(db *gorm.DB) *Service { return &Service{db: db} }
@@ -164,7 +165,7 @@ func (x *transaction) touch(id uuid.UUID) error {
 		return nil
 	}
 	var version int64
-	if err := x.db.Raw("UPDATE operator_presence SET version=version+1 WHERE company_id=? AND operator_id=? RETURNING version", x.co, id).Row().Scan(&version); err != nil {
+	if err := x.db.Raw("INSERT INTO operator_presence(company_id,operator_id,version) VALUES(?,?,2) ON CONFLICT(company_id,operator_id) DO UPDATE SET version=operator_presence.version+1 RETURNING version", x.co, id).Row().Scan(&version); err != nil {
 		return err
 	}
 	x.touched[id] = true

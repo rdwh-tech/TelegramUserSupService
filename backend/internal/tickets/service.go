@@ -1,6 +1,8 @@
 package tickets
 
 import (
+	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
+
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -122,56 +124,19 @@ func (s *Service) Assign(ctx context.Context, p auth.Principal, ticketID uuid.UU
 	now := s.now()
 	var result Ticket
 	err = s.repo.WithinCompany(ctx, companyID, func(repo Repository) error {
-		operator, err := repo.LockOperator(ctx, companyID, p.User.ID)
-		if err != nil {
-			return err
-		}
-		if operator.IsBlocked || operator.CompanyID == nil || *operator.CompanyID != companyID || operator.Role != string(p.User.Role) {
-			return ErrAccessDenied
-		}
-		active, err := repo.HasActive(ctx, companyID, p.User.ID)
-		if err != nil {
-			return err
-		}
-		if active {
-			return ErrActiveExists
-		}
-		result, err = repo.LockTicket(ctx, companyID, ticketID)
-		if err != nil {
-			return err
-		}
-		if result.AssignedOperatorID != nil || "operator_"+result.EscalationLevel != string(p.User.Role) ||
-			(result.EscalationLevel == "l1" && result.Status != "new") ||
-			(result.EscalationLevel == "l2" && result.Status != "in_progress") {
-			return ErrAlreadyTaken
-		}
-		oldStatus := result.Status
-		if err := repo.SaveAssignment(ctx, companyID, ticketID, p.User.ID, now); err != nil {
-			return err
-		}
-		result.AssignedOperatorID = &p.User.ID
-		result.Status = "in_progress"
-		result.UpdatedAt = now
-		if oldStatus != result.Status {
-			if err := repo.AddStatusChange(ctx, StatusChange{TicketID: ticketID, OldStatus: oldStatus, NewStatus: result.Status, Trigger: "operator_take", UserID: p.User.ID, CreatedAt: now}); err != nil {
-				return err
-			}
-			if err := s.emit(ctx, repo, result, "ticket.status_changed", "analytics.ticket.status_changed", now, map[string]any{
-				"ticket_id": ticketID, "old_status": oldStatus, "new_status": result.Status, "trigger_type": "operator_take",
-				"changed_by_user_id": p.User.ID, "escalation_level": result.EscalationLevel, "assigned_operator_id": p.User.ID, "changed_at": now,
-			}); err != nil {
+		if guard, ok := repo.(interface{ ManualAllowed() error }); ok {
+			if err := guard.ManualAllowed(); err != nil {
 				return err
 			}
 		}
-		if err := s.emit(ctx, repo, result, "ticket.assigned", "analytics.ticket.assigned", now, map[string]any{
-			"ticket_id": ticketID, "operator_id": p.User.ID, "escalation_level": result.EscalationLevel, "assigned_at": now,
-		}); err != nil {
+		if err := s.assignTx(ctx, repo, p, companyID, ticketID, now, &result); err != nil {
 			return err
 		}
-		return s.emit(ctx, repo, result, "ticket.taken", "bot."+companyID.String()+".ticket.taken", now, map[string]any{
-			"ticket_id": ticketID, "ticket_number": result.TicketNumber, "telegram_chat_id": result.Client.TelegramChatID,
-			"escalation_level": result.EscalationLevel, "taken_at": now,
-		})
+		if current, ok := repo.(*PostgresRepository); ok {
+			result, err = current.LockTicket(ctx, companyID, ticketID)
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return Ticket{}, err
@@ -212,6 +177,7 @@ func lockOwned(ctx context.Context, repo Repository, companyID, ticketID uuid.UU
 }
 
 func (s *Service) Escalate(ctx context.Context, p auth.Principal, ticketID uuid.UUID, reason *string) (Ticket, error) {
+	defer dispatch.Wake()
 	companyID, err := company(p)
 	if err != nil {
 		return Ticket{}, err
@@ -244,6 +210,8 @@ func (s *Service) Escalate(ctx context.Context, p auth.Principal, ticketID uuid.
 		if err := repo.SaveEscalation(ctx, result, p.User.ID, reason, now); err != nil {
 			return err
 		}
+		result.AssignmentID = nil
+		result.QueuedAt = &now
 		result.Status, result.EscalationLevel, result.AssignedOperatorID = "in_progress", "l2", nil
 		result.EscalationReason, result.EscalatedByUserID, result.EscalatedAt, result.UpdatedAt = reason, &p.User.ID, &now, now
 		if err := repo.AddStatusChange(ctx, StatusChange{TicketID: ticketID, OldStatus: oldStatus, NewStatus: result.Status, Trigger: "operator_escalate", UserID: p.User.ID, CreatedAt: now}); err != nil {
@@ -272,6 +240,7 @@ func (s *Service) Escalate(ctx context.Context, p auth.Principal, ticketID uuid.
 }
 
 func (s *Service) Close(ctx context.Context, p auth.Principal, ticketID uuid.UUID, notes *string) (Ticket, error) {
+	defer dispatch.Wake()
 	companyID, err := company(p)
 	if err != nil {
 		return Ticket{}, err
@@ -305,6 +274,7 @@ func (s *Service) Close(ctx context.Context, p auth.Principal, ticketID uuid.UUI
 		if err != nil {
 			return err
 		}
+		result.AssignmentID = nil
 		result.Status, result.AssignedOperatorID, result.ClosedAt, result.UpdatedAt = "closed", nil, &now, now
 		if err := repo.AddStatusChange(ctx, StatusChange{TicketID: ticketID, OldStatus: oldStatus, NewStatus: "closed", Trigger: "operator_close", UserID: p.User.ID, CreatedAt: now, Comment: notes}); err != nil {
 			return err
@@ -325,4 +295,59 @@ func (s *Service) Close(ctx context.Context, p auth.Principal, ticketID uuid.UUI
 	}
 	s.log.Info("ticket closed", "request_id", requestctx.RequestID(ctx), "ticket_id", ticketID)
 	return result, nil
+}
+
+func (s *Service) assignTx(ctx context.Context, repo Repository, p auth.Principal, companyID, ticketID uuid.UUID, now time.Time, result *Ticket) error {
+	operator, err := repo.LockOperator(ctx, companyID, p.User.ID)
+	if err != nil {
+		return err
+	}
+	if operator.IsBlocked || operator.CompanyID == nil || *operator.CompanyID != companyID || operator.Role != string(p.User.Role) {
+		return ErrAccessDenied
+	}
+	active, err := repo.HasActive(ctx, companyID, p.User.ID)
+	if err != nil {
+		return err
+	}
+	if active {
+		return ErrActiveExists
+	}
+	*result, err = repo.LockTicket(ctx, companyID, ticketID)
+	if err != nil {
+		return err
+	}
+	if result.AssignedOperatorID != nil || "operator_"+result.EscalationLevel != string(p.User.Role) ||
+		(result.EscalationLevel == "l1" && result.Status != "new") ||
+		(result.EscalationLevel == "l2" && result.Status != "in_progress") {
+		return ErrAlreadyTaken
+	}
+	oldStatus := result.Status
+	if err := repo.SaveAssignment(ctx, companyID, ticketID, p.User.ID, now); err != nil {
+		return err
+	}
+	result.QueuedAt = nil
+	result.Reserved = false
+	result.AssignedOperatorID = &p.User.ID
+	result.Status = "in_progress"
+	result.UpdatedAt = now
+	if oldStatus != result.Status {
+		if err := repo.AddStatusChange(ctx, StatusChange{TicketID: ticketID, OldStatus: oldStatus, NewStatus: result.Status, Trigger: "operator_take", UserID: p.User.ID, CreatedAt: now}); err != nil {
+			return err
+		}
+		if err := s.emit(ctx, repo, *result, "ticket.status_changed", "analytics.ticket.status_changed", now, map[string]any{
+			"ticket_id": ticketID, "old_status": oldStatus, "new_status": result.Status, "trigger_type": "operator_take",
+			"changed_by_user_id": p.User.ID, "escalation_level": result.EscalationLevel, "assigned_operator_id": p.User.ID, "changed_at": now,
+		}); err != nil {
+			return err
+		}
+	}
+	if err := s.emit(ctx, repo, *result, "ticket.assigned", "analytics.ticket.assigned", now, map[string]any{
+		"ticket_id": ticketID, "operator_id": p.User.ID, "escalation_level": result.EscalationLevel, "assigned_at": now,
+	}); err != nil {
+		return err
+	}
+	return s.emit(ctx, repo, *result, "ticket.taken", "bot."+companyID.String()+".ticket.taken", now, map[string]any{
+		"ticket_id": ticketID, "ticket_number": result.TicketNumber, "telegram_chat_id": result.Client.TelegramChatID,
+		"escalation_level": result.EscalationLevel, "taken_at": now,
+	})
 }

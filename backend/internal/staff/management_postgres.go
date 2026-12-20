@@ -194,3 +194,20 @@ func (r *PostgresRepository) AuditManagement(ctx context.Context, companyID, adm
 	}
 	return nil
 }
+
+func (s *ManagementService) ReleaseAssigned(ctx context.Context, db *gorm.DB, a dispatch.Actor, id uuid.UUID, at time.Time) error {
+	repo, err := NewPostgresRepository(db, nil)
+	if err != nil {
+		return err
+	}
+	rows, err := repo.AssignedTickets(ctx, a.Company, a.ID)
+	if err != nil {
+		return err
+	}
+	for _, ticket := range rows {
+		if ticket.ID == id {
+			return s.release(ctx, repo, a.Company, a.ID, ticket, at)
+		}
+	}
+	return ErrMemberNotFound
+}

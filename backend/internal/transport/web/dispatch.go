@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/transport/httpjson"
 	"net/http"
@@ -38,6 +39,28 @@ func dispatchReply(w http.ResponseWriter, r *http.Request, data any, err error) 
 	httpjson.Error(w, status, string(f), string(f), requestID(r), nil)
 }
 func (h *Handler) dispatchRoutes(r chi.Router) {
+	for _, action := range []string{"accept", "skip"} {
+		r.Post("/api/operator/offers/{offerId}/"+action, func(w http.ResponseWriter, r *http.Request) {
+			id, _ := uuid.Parse(chi.URLParam(r, "offerId"))
+			key, _ := uuid.Parse(r.Header.Get("Idempotency-Key"))
+			out, err := h.dispatch.Decide(r.Context(), dispatchActor(r), key, id, action == "accept")
+			dispatchReply(w, r, out, err)
+		})
+	}
+	r.Post("/api/tickets/{ticketId}/release", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := uuid.Parse(chi.URLParam(r, "ticketId"))
+		key, _ := uuid.Parse(r.Header.Get("Idempotency-Key"))
+		var in struct {
+			AssignmentID uuid.UUID
+			Reason       string
+		}
+		if decode(r, &in) != nil {
+			dispatchReply(w, r, nil, dispatch.Invalid)
+			return
+		}
+		out, err := h.dispatch.Release(r.Context(), dispatchActor(r), key, id, in.AssignmentID, in.Reason)
+		dispatchReply(w, r, out, err)
+	})
 	const company = "/api/company/dispatch"
 	const desk = "/api/operator/dispatch"
 	settings := func(w http.ResponseWriter, r *http.Request) {

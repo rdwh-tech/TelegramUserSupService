@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -149,6 +150,8 @@ func writeTicketError(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.Error(w, http.StatusNotFound, "NOT_FOUND", "Ticket not found", requestID(r), nil)
 	case errors.Is(err, tickets.ErrValidation), errors.Is(err, auth.ErrValidation):
 		httpjson.Error(w, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Request validation failed", requestID(r), nil)
+	case errors.Is(err, dispatch.Auto):
+		dispatchReply(w, r, nil, err)
 	case errors.Is(err, tickets.ErrAlreadyTaken):
 		httpjson.Error(w, http.StatusConflict, "TICKET_ALREADY_TAKEN", "Ticket is already taken", requestID(r), nil)
 	case errors.Is(err, tickets.ErrActiveExists):
@@ -166,7 +169,7 @@ func ticketDTO(t tickets.Ticket) map[string]any {
 		fullName = *t.Client.FullName
 	}
 	return map[string]any{
-		"id": t.ID, "ticketNumber": t.TicketNumber, "companyId": t.CompanyID, "clientId": t.ClientID,
+		"assignmentId": t.AssignmentID, "queuedAt": t.QueuedAt, "reserved": t.Reserved, "id": t.ID, "ticketNumber": t.TicketNumber, "companyId": t.CompanyID, "clientId": t.ClientID,
 		"client": map[string]any{"id": t.Client.ID, "companyId": t.Client.CompanyID, "telegramUserId": t.Client.TelegramUserID,
 			"telegramChatId": t.Client.TelegramChatID, "username": t.Client.Username, "fullName": fullName, "createdAt": t.Client.CreatedAt},
 		"assignedOperatorId": t.AssignedOperatorID, "lastOperatorId": t.LastOperatorID, "slaPolicyId": t.SLAPolicyID, "status": t.Status,

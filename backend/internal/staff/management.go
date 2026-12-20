@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
 	"log/slog"
 	"time"
 
@@ -112,6 +113,7 @@ func (s *ManagementService) Exclude(ctx context.Context, p auth.Principal, membe
 	return err
 }
 func (s *ManagementService) change(ctx context.Context, p auth.Principal, memberID uuid.UUID, role auth.Role, blocked *bool, exclude bool, action string) (Member, error) {
+	defer dispatch.Wake()
 	companyID, err := adminCompany(p)
 	if err != nil {
 		return Member{}, err

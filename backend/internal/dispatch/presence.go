@@ -117,6 +117,9 @@ func (s *Service) Settings(ctx context.Context, a Actor, mode string, version in
 		}
 		return x.emit("realtime.dispatch.mode_changed", "company", x.co, map[string]any{"version": out.Version})
 	})
+	if err == nil && mode != "" {
+		Wake()
+	}
 	return out, err
 }
 func (s *Service) Operators(ctx context.Context, a Actor) ([]Presence, error) {
@@ -185,6 +188,9 @@ func (s *Service) Desk(ctx context.Context, a Actor, heartbeat bool, availabilit
 		}
 		return nil
 	})
+	if err == nil && availability != "" {
+		Wake()
+	}
 	return out, err
 }
 func StaffChanged(db *gorm.DB, co, id uuid.UUID) error {

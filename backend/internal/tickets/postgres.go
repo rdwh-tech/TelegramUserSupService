@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
 	"log/slog"
 	"time"
 
@@ -18,9 +20,10 @@ import (
 )
 
 type PostgresRepository struct {
-	db     *gorm.DB
-	log    *slog.Logger
-	outbox *outbox.Store
+	reserved bool
+	db       *gorm.DB
+	log      *slog.Logger
+	outbox   *outbox.Store
 }
 
 func NewPostgresRepository(db *gorm.DB, log *slog.Logger) (*PostgresRepository, error) {
@@ -39,6 +42,9 @@ func NewPostgresRepository(db *gorm.DB, log *slog.Logger) (*PostgresRepository, 
 
 func (r *PostgresRepository) WithinCompany(ctx context.Context, companyID uuid.UUID, fn func(Repository) error) error {
 	return database.WithinCompany(ctx, r.db, companyID, func(tx *gorm.DB) error {
+		if err := dispatch.Lock(tx, companyID); err != nil {
+			return err
+		}
 		return fn(&PostgresRepository{db: tx, log: r.log, outbox: r.outbox})
 	})
 }
@@ -93,7 +99,10 @@ func (r *PostgresRepository) SaveAssignment(ctx context.Context, companyID, tick
 	if result.RowsAffected != 1 {
 		return ErrNotFound
 	}
-	return nil
+	if r.reserved {
+		return nil
+	}
+	return dispatch.AssignmentChanged(r.db, companyID, operatorID, true)
 }
 
 func (r *PostgresRepository) AddStatusChange(ctx context.Context, change StatusChange) error {
@@ -137,7 +146,7 @@ func (r *PostgresRepository) SaveEscalation(ctx context.Context, ticket Ticket, 
 	if cycle.RowsAffected != 1 {
 		return ErrNotFound
 	}
-	return nil
+	return dispatch.AssignmentChanged(r.db, ticket.CompanyID, operatorID, false)
 }
 
 func (r *PostgresRepository) SaveClosure(ctx context.Context, ticket Ticket, operatorID uuid.UUID, at time.Time) error {
@@ -158,7 +167,7 @@ func (r *PostgresRepository) SaveClosure(ctx context.Context, ticket Ticket, ope
 	if cycle.RowsAffected != 1 {
 		return ErrNotFound
 	}
-	return nil
+	return dispatch.AssignmentChanged(r.db, ticket.CompanyID, operatorID, false)
 }
 
 func (r *PostgresRepository) HasRating(ctx context.Context, ticketID uuid.UUID) (bool, error) {
@@ -226,6 +235,18 @@ func (r *PostgresRepository) withClients(ctx context.Context, rows []models.Tick
 	for _, row := range rows {
 		ids = append(ids, row.ClientID)
 	}
+	var offers []struct{ TicketID uuid.UUID }
+	ticketIDs := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ticketIDs = append(ticketIDs, row.ID)
+	}
+	if err := r.db.WithContext(ctx).Table("ticket_offers").Select("ticket_id").Where("company_id=? AND ticket_id IN ? AND outcome IS NULL", rows[0].CompanyID, ticketIDs).Scan(&offers).Error; err != nil {
+		return nil, err
+	}
+	reserved := map[uuid.UUID]bool{}
+	for _, o := range offers {
+		reserved[o.TicketID] = true
+	}
 	var clients []models.Client
 	if err := r.db.WithContext(ctx).Where("id IN ? AND company_id = ?", ids, rows[0].CompanyID).Find(&clients).Error; err != nil {
 		return nil, r.failure(ctx, "load ticket clients", err)
@@ -239,7 +260,7 @@ func (r *PostgresRepository) withClients(ctx context.Context, rows []models.Tick
 		if !ok {
 			return nil, ErrNotFound
 		}
-		result = append(result, Ticket{
+		result = append(result, Ticket{QueuedAt: row.QueuedAt, AssignmentID: row.AssignmentID, Reserved: reserved[row.ID],
 			ID: row.ID, TicketNumber: row.TicketNumber, CompanyID: row.CompanyID, ClientID: row.ClientID,
 			Client:             Client{ID: client.ID, CompanyID: client.CompanyID, TelegramUserID: client.TelegramUserID, TelegramChatID: client.TelegramChatID, Username: client.Username, FullName: client.FullName, CreatedAt: client.CreatedAt},
 			AssignedOperatorID: row.AssignedOperatorID, LastOperatorID: row.LastOperatorID, SLAPolicyID: row.SLAPolicyID,
@@ -308,4 +329,24 @@ func (r *PostgresRepository) attachSLA(ctx context.Context, tickets []Ticket) er
 func (r *PostgresRepository) failure(ctx context.Context, operation string, err error) error {
 	r.log.Error("database operation failed", "operation", operation, "request_id", requestctx.RequestID(ctx), "error", err)
 	return fmt.Errorf("tickets repository: %s: %w", operation, err)
+}
+
+func (r *PostgresRepository) ManualAllowed() error {
+	var auto bool
+	if err := r.db.Raw("SELECT dispatch_mode='auto' FROM companies WHERE id=current_setting('app.current_company_id')::uuid").Row().Scan(&auto); err != nil {
+		return err
+	}
+	if auto {
+		return dispatch.Auto
+	}
+	return nil
+}
+func (s *Service) AssignReserved(ctx context.Context, db *gorm.DB, a dispatch.Actor, id uuid.UUID, at time.Time) error {
+	repo, err := NewPostgresRepository(db, s.log)
+	if err != nil {
+		return err
+	}
+	repo.reserved = true
+	p := auth.Principal{User: auth.User{ID: a.ID, CompanyID: &a.Company, Role: auth.Role(a.Role)}}
+	return s.assignTx(ctx, repo, p, a.Company, id, at, &Ticket{})
 }

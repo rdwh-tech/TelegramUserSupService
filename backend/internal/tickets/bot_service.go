@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
 	"strings"
 	"unicode/utf8"
 
@@ -37,6 +38,7 @@ func (s *Service) AuthenticateBot(ctx context.Context, token string) (uuid.UUID,
 }
 
 func (s *Service) CreateBotTicket(ctx context.Context, companyID uuid.UUID, in CreateInput) (BotTicketResult, error) {
+	defer dispatch.Wake()
 	if companyID == uuid.Nil || in.IdempotencyKey == uuid.Nil || normalizeClientInput(&in.ClientInput) != nil {
 		return BotTicketResult{}, ErrValidation
 	}
@@ -222,6 +224,7 @@ func scheduleEvent(raw []byte) (map[string]any, error) {
 }
 
 func (s *Service) ReopenBotTicket(ctx context.Context, companyID, ticketID uuid.UUID) (BotTicketResult, error) {
+	defer dispatch.Wake()
 	if companyID == uuid.Nil || ticketID == uuid.Nil {
 		return BotTicketResult{}, ErrValidation
 	}
