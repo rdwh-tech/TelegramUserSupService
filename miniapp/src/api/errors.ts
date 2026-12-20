@@ -36,3 +36,10 @@ export async function readApiError(response: Response, requestId: string): Promi
   const details = error?.details && typeof error.details === "object" ? error.details : null;
   return new ApiError(code, response.status, details, typeof error?.request_id === "string" ? error.request_id : requestId, retry, typeof error?.message === "string" ? error.message : code);
 }
+
+export function recoveryDelay(error: unknown, previousFailures: number): number {
+  const delays = [4_000, 8_000, 16_000, 30_000];
+  return error instanceof ApiError && error.retryAfterMs !== null
+    ? error.retryAfterMs
+    : delays[Math.min(previousFailures, delays.length - 1)];
+}
