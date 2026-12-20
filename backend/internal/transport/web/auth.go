@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
+
 	"io"
 	"log/slog"
 	"net/http"
@@ -42,7 +42,7 @@ type StaffService interface {
 	Reject(context.Context, auth.Principal, uuid.UUID) error
 }
 type Handler struct {
-	dispatch   *dispatch.Service
+	dispatch   DispatchService
 	templates  TemplateService
 	auth       AuthService
 	companies  CompanyService

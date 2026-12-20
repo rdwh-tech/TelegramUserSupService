@@ -8,6 +8,7 @@ import (
 )
 
 type Repository interface {
+	ManualAllowed() error
 	BotAuth(context.Context, string) (BotAuth, error)
 	LockIdempotency(context.Context, uuid.UUID, uuid.UUID) error
 	GetIdempotency(context.Context, uuid.UUID, uuid.UUID) (*IdempotencyResult, error)

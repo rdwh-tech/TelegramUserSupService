@@ -80,6 +80,15 @@ func (s *Service) Decide(ctx context.Context, a Actor, key, id uuid.UUID, accept
 			if o.Outcome != "" {
 				return Fault("OFFER_RESOLVED")
 			}
+			if err := s.decisionTime(x); err != nil {
+				return err
+			}
+			if !x.now.Before(o.ExpiresAt) {
+				if err := x.resolve(o, "expired", "timeout"); err != nil {
+					return err
+				}
+				return Fault("OFFER_EXPIRED")
+			}
 			rows, err := x.presence(a.ID)
 			if err != nil {
 				return err

@@ -50,7 +50,11 @@ func (r *fakeRepo) HasActive(context.Context, uuid.UUID, uuid.UUID) (bool, error
 func (r *fakeRepo) LockTicket(context.Context, uuid.UUID, uuid.UUID) (Ticket, error) {
 	return r.ticket, nil
 }
-func (r *fakeRepo) SaveAssignment(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, time.Time) error {
+func (r *fakeRepo) ManualAllowed() error { return nil }
+func (r *fakeRepo) SaveAssignment(_ context.Context, _, _ uuid.UUID, id uuid.UUID, at time.Time) error {
+	r.ticket.AssignedOperatorID = &id
+	r.ticket.Status = "in_progress"
+	r.ticket.UpdatedAt = at
 	r.assigned = true
 	return nil
 }

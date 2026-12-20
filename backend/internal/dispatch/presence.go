@@ -65,11 +65,7 @@ func (x *transaction) sweep() error {
 			}
 			continue
 		}
-		var valid bool
-		if err = x.db.Raw(`SELECT EXISTS(SELECT 1 FROM tickets WHERE id=? AND company_id=? AND current_cycle_number=? AND escalation_level=? AND queued_at=? AND assigned_operator_id IS NULL)`, o.TicketID, x.co, o.CycleNumber, o.Level, o.QueuedAt).Scan(&valid).Error; err != nil {
-			return err
-		}
-		if !valid {
+		if o.Invalidated {
 			if err = x.resolve(o, "cancelled", "invalidated"); err != nil {
 				return err
 			}
@@ -221,7 +217,7 @@ func Logout(db *gorm.DB, session uuid.UUID) error {
 	if err := db.Exec("SELECT set_config('app.current_company_id',?,true)", row.CompanyID.String()).Error; err != nil {
 		return err
 	}
-	x, err := begin(db, row.CompanyID, nil)
+	x, err := lockedTransaction(db, row.CompanyID, nil)
 	if err != nil {
 		return err
 	}

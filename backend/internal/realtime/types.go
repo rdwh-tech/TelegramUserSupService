@@ -13,6 +13,9 @@ var ErrInvalidEvent = errors.New("realtime: invalid event")
 var ErrNotFound = errors.New("realtime: ticket not found")
 
 type Ticket struct {
+	QueuedAt                *time.Time
+	AssignmentID            *uuid.UUID
+	Reserved                bool
 	ID, CompanyID, ClientID uuid.UUID
 	Number                  int64
 	Status, Level           string

@@ -46,6 +46,9 @@ func (s *Service) Step(ctx context.Context, co uuid.UUID) (bool, error) {
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
+		if err = s.decisionTime(x); err != nil {
+			return err
+		}
 		if err = db.Exec(`INSERT INTO ticket_offers(company_id,operator_id,ticket_id,cycle_number,level,queued_at,offered_at,expires_at) VALUES(?,?,?,?,?,?,?,?)`, co, o.OperatorID, o.TicketID, o.CycleNumber, o.Level, o.QueuedAt, x.now, x.now.Add(45*time.Second)).Error; err != nil {
 			return err
 		}
