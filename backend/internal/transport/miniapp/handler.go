@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -111,6 +112,9 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) error {
 
 type principalKey struct{}
 
+func principal(r *http.Request) api.ClientPrincipal {
+	return r.Context().Value(principalKey{}).(api.ClientPrincipal)
+}
 func (h *Handler) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := h.service.Authenticate(r.Context(), r.Header.Get("Authorization"))
@@ -178,6 +182,92 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Post("/session", h.session)
 		r.Group(func(r chi.Router) {
 			r.Use(h.auth)
+			r.Get("/home", h.read)
+			r.Get("/faq", h.read)
+			r.Get("/announcements", h.read)
+			r.Get("/tickets/{ticketId}", h.read)
+			r.Post("/tickets", h.write)
+			r.Post("/tickets/{ticketId}/reopen", h.write)
+			r.Post("/tickets/{ticketId}/rating", h.write)
 		})
 	})
+}
+func ticketID(r *http.Request) uuid.UUID { id, _ := uuid.Parse(chi.URLParam(r, "ticketId")); return id }
+func command(r *http.Request, cycle int) api.Command {
+	return api.Command{Key: uuid.MustParse(r.Header.Get("Idempotency-Key")), ID: ticketID(r), Cycle: cycle}
+}
+func page(r *http.Request) (int, error) {
+	q, e := url.ParseQuery(r.URL.RawQuery)
+	if e != nil {
+		return 0, api.Invalid
+	}
+	for _, v := range q {
+		if len(v) != 1 || v[0] == "" {
+			return 0, api.Invalid
+		}
+	}
+	if !q.Has("limit") {
+		return 30, nil
+	}
+	n, e := strconv.Atoi(q.Get("limit"))
+	if e != nil || n < 1 || n > 100 {
+		return 0, api.Invalid
+	}
+	return n, nil
+}
+func (h *Handler) read(w http.ResponseWriter, r *http.Request) {
+	var out any
+	var e error
+	ctx, p := r.Context(), principal(r)
+	switch chi.RouteContext(ctx).RoutePattern() {
+	case "/api/miniapp/v1/home":
+		out, e = h.service.Home(ctx, p)
+	case "/api/miniapp/v1/faq":
+		out, e = h.service.FAQ(ctx, p)
+	case "/api/miniapp/v1/announcements":
+		var limit int
+		limit, e = page(r)
+		if e == nil {
+			out, e = h.service.Feed(ctx, p, limit, r.URL.Query().Get("cursor"))
+		}
+	default:
+		out, e = h.service.Ticket(ctx, p, ticketID(r))
+	}
+	respond(w, r, 200, out, e)
+}
+func (h *Handler) write(w http.ResponseWriter, r *http.Request) {
+	var out any
+	var e error
+	ctx, p := r.Context(), principal(r)
+	status := 201
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/rating"):
+		var in struct{ Cycle, Score int }
+		e = decode(w, r, &in)
+		if e == nil {
+			if in.Cycle < 1 {
+				e = api.Invalid
+			} else {
+				out, e = h.service.Rate(ctx, p, command(r, in.Cycle), in.Score)
+			}
+		}
+	case strings.HasSuffix(r.URL.Path, "/reopen"):
+		var in struct{ Cycle int }
+		status = 200
+		e = decode(w, r, &in)
+		if e == nil {
+			if in.Cycle < 1 {
+				e = api.Invalid
+			} else {
+				out, e = h.service.Open(ctx, p, command(r, in.Cycle), true)
+			}
+		}
+	default:
+		if r.ContentLength != 0 {
+			e = api.Invalid
+		} else {
+			out, e = h.service.Open(ctx, p, command(r, 0), false)
+		}
+	}
+	respond(w, r, status, out, e)
 }

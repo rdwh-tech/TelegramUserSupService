@@ -73,43 +73,14 @@ func (s *Service) CreateBotTicket(ctx context.Context, companyID uuid.UUID, in C
 			return err
 		}
 		clientID = client.ID
-		active, err := repo.ActiveForClient(ctx, companyID, client.ID)
-		if err != nil {
-			return err
-		}
-		if active != nil {
-			return &ClientActiveError{TicketID: active.ID, TicketNumber: active.TicketNumber, Status: active.Status}
-		}
-		settings, err := repo.CreateSettings(ctx, companyID)
-		if err != nil {
-			return err
-		}
-		now := s.now()
-		ticket := Ticket{ID: uuid.New(), CompanyID: companyID, ClientID: client.ID, Client: client, SLAPolicyID: settings.PolicyID,
-			Status: "new", EscalationLevel: "l1", CurrentCycleNumber: 1, CreatedAt: now, UpdatedAt: now}
-		ticket, err = repo.CreateBotTicket(ctx, ticket, settings)
-		if err != nil {
-			return err
-		}
-		result = BotTicketResult{TicketID: ticket.ID, TicketNumber: ticket.TicketNumber, Status: "new", EscalationLevel: "l1", CreatedAt: &now}
-		schedule, err := scheduleEvent(settings.Schedule)
-		if err != nil {
-			return err
-		}
-		if err := s.emit(ctx, repo, ticket, "ticket.created", "analytics.ticket.created", now, map[string]any{
-			"ticket_id": ticket.ID, "ticket_number": ticket.TicketNumber, "client_id": client.ID, "status": "new", "escalation_level": "l1", "created_at": now,
-			"sla_policy": map[string]any{"policy_id": settings.PolicyID, "version": settings.PolicyVersion,
-				"l1": map[string]any{"frt_limit_minutes": settings.FRTL1, "ttr_limit_minutes": settings.TTRL1, "art_limit_minutes": settings.ARTL1},
-				"l2": map[string]any{"frt_limit_minutes": settings.FRTL2, "ttr_limit_minutes": settings.TTRL2, "art_limit_minutes": settings.ARTL2}},
-			"schedule": schedule,
-		}); err != nil {
+		if err := s.createClientTicket(ctx, repo, companyID, client, &result); err != nil {
 			return err
 		}
 		body, err := json.Marshal(result)
 		if err != nil {
 			return err
 		}
-		return repo.SaveIdempotency(ctx, companyID, in.IdempotencyKey, requestHash, body, ticket.ID)
+		return repo.SaveIdempotency(ctx, companyID, in.IdempotencyKey, requestHash, body, result.TicketID)
 	})
 	if err != nil {
 		var activeError *ClientActiveError
@@ -263,4 +234,48 @@ func (s *Service) ReopenBotTicket(ctx context.Context, companyID, ticketID uuid.
 	}
 	s.log.Info("bot ticket reopened", "request_id", requestctx.RequestID(ctx), "ticket_id", ticketID)
 	return result, nil
+}
+
+// CreateForClient uses the caller's transaction for the ticket, snapshots and outbox.
+func (s *Service) CreateForClient(ctx context.Context, companyID, clientID uuid.UUID) (BotTicketResult, error) {
+	var result BotTicketResult
+	err := s.repo.WithinCompany(ctx, companyID, func(repo Repository) error {
+		return s.createClientTicket(ctx, repo, companyID, Client{ID: clientID}, &result)
+	})
+	return result, err
+}
+func (s *Service) createClientTicket(ctx context.Context, repo Repository, companyID uuid.UUID, client Client, result *BotTicketResult) error {
+	active, err := repo.ActiveForClient(ctx, companyID, client.ID)
+	if err != nil {
+		return err
+	}
+	if active != nil {
+		return &ClientActiveError{TicketID: active.ID, TicketNumber: active.TicketNumber, Status: active.Status}
+	}
+	settings, err := repo.CreateSettings(ctx, companyID)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	ticket := Ticket{ID: uuid.New(), CompanyID: companyID, ClientID: client.ID, Client: client, SLAPolicyID: settings.PolicyID,
+		Status: "new", EscalationLevel: "l1", CurrentCycleNumber: 1, CreatedAt: now, UpdatedAt: now}
+	ticket, err = repo.CreateBotTicket(ctx, ticket, settings)
+	if err != nil {
+		return err
+	}
+	*result = BotTicketResult{TicketID: ticket.ID, TicketNumber: ticket.TicketNumber, Status: "new", EscalationLevel: "l1", CreatedAt: &now}
+	schedule, err := scheduleEvent(settings.Schedule)
+	if err != nil {
+		return err
+	}
+	if err := s.emit(ctx, repo, ticket, "ticket.created", "analytics.ticket.created", now, map[string]any{
+		"ticket_id": ticket.ID, "ticket_number": ticket.TicketNumber, "client_id": client.ID, "status": "new", "escalation_level": "l1", "created_at": now,
+		"sla_policy": map[string]any{"policy_id": settings.PolicyID, "version": settings.PolicyVersion,
+			"l1": map[string]any{"frt_limit_minutes": settings.FRTL1, "ttr_limit_minutes": settings.TTRL1, "art_limit_minutes": settings.ARTL1},
+			"l2": map[string]any{"frt_limit_minutes": settings.FRTL2, "ttr_limit_minutes": settings.TTRL2, "art_limit_minutes": settings.ARTL2}},
+		"schedule": schedule,
+	}); err != nil {
+		return err
+	}
+	return nil
 }

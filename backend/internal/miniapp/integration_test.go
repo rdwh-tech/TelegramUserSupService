@@ -10,6 +10,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/models"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -132,6 +133,75 @@ func TestLaunch(t *testing.T) {
 	}
 	s.db.Exec("UPDATE bot_configs SET bot_token_hash=repeat('a',64)")
 	if _, e = s.Authenticate(ctx, bearer); e != Unauthorized {
+		t.Fatal(e)
+	}
+}
+func opened(t *testing.T) (*Service, ClientPrincipal, Ticket) {
+	t.Helper()
+	s, p := seed(t)
+	ctx := context.Background()
+	for _, q := range []string{"INSERT INTO company_sla_policies(company_id) VALUES(?)", "INSERT INTO company_schedule_versions(company_id,version,schedule) VALUES(?,1,'[{},{},{},{},{},{},{}]')"} {
+		if e := s.db.Exec(q, p.CompanyID).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+	c := Command{Key: uuid.New()}
+	var ticket Ticket
+	for i := 0; i < 2; i++ {
+		raw, e := s.Open(ctx, p, c, false)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = json.Unmarshal(raw, &ticket); e != nil || ticket.Cycle != 1 {
+			t.Fatal(e)
+		}
+	}
+	return s, p, ticket
+}
+func TestLifecycle(t *testing.T) {
+	s, p, ticket := opened(t)
+	ctx := context.Background()
+	if _, e := s.Open(ctx, p, Command{Key: uuid.New()}, false); e != Active {
+		t.Fatal(e)
+	}
+	if _, e := s.Ticket(ctx, ClientPrincipal{CompanyID: p.CompanyID, ClientID: uuid.New()}, ticket.ID); e != NotFound {
+		t.Fatal(e)
+	}
+	home, e := s.Home(ctx, p)
+	if e != nil || home.Active == nil || home.Welcome.Text != "Hello" {
+		t.Fatal(home, e)
+	}
+	if _, e := s.FAQ(ctx, p); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.Feed(ctx, p, 30, ""); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.db.Exec("UPDATE tickets SET status='closed',closed_at=now() WHERE id=?", ticket.ID).Error; e != nil {
+		t.Fatal(e)
+	}
+	home, e = s.Home(ctx, p)
+	if e != nil || home.Pending == nil || !home.LastClosed.CanReopen {
+		t.Fatal(home, e)
+	}
+	c := Command{uuid.New(), ticket.ID, 1}
+	if _, e = s.Rate(ctx, p, c, 5); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Rate(ctx, p, c, 4); e != Mismatch {
+		t.Fatal(e)
+	}
+	next := Command{uuid.New(), ticket.ID, 1}
+	if _, e = s.Rate(ctx, p, next, 5); e != AlreadyRated {
+		t.Fatal(e)
+	}
+	if _, e = s.Open(ctx, p, next, true); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Rate(ctx, p, c, 5); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Rate(ctx, p, next, 5); e != Stale {
 		t.Fatal(e)
 	}
 }
