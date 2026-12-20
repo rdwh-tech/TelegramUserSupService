@@ -10,7 +10,22 @@ cd "$(dirname "$0")/../.."
 compose=(docker compose --env-file .env.example -p "stack-test-$$-$RANDOM")
 export PUBLIC_PORT=0
 export API_SERVICE_TOKEN="$(openssl rand -hex 32)"
-trap '"${compose[@]}" --profile test down -v --rmi local' EXIT
+fixture=""
+cleanup() {
+  "${compose[@]}" --profile test down -v --rmi local
+  if [[ -n "$fixture" ]]; then
+    rm -f "$fixture/cert.pem" "$fixture/key.pem"
+    rmdir "$fixture"
+  fi
+}
+trap cleanup EXIT
+if [[ "$flow" == dispatch_flow.py ]]; then
+  fixture=$(mktemp -d)
+  export TELEGRAM_FIXTURE_DIR="$fixture"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=api.telegram.org' \
+    -addext 'subjectAltName=DNS:api.telegram.org' -keyout "$fixture/key.pem" -out "$fixture/cert.pem"
+  compose+=(-f docker-compose.yml -f deploy/tests/telegram.compose.yml)
+fi
 "${compose[@]}" up -d --build --wait proxy
 COMPANY_ID=$("${compose[@]}" exec -T sla python - <<'PY'
 import httpx

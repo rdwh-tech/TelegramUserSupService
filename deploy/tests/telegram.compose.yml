@@ -1,0 +1,21 @@
+# Only for the disposable dispatch acceptance stack. No public ports.
+services:
+  telegram-fixture:
+    image: nginx:1.27.3-alpine
+    networks:
+      default:
+        aliases: [api.telegram.org]
+    volumes:
+      - ${TELEGRAM_FIXTURE_DIR:?}/:/fixture:ro
+      - ./deploy/tests/telegram.conf:/etc/nginx/conf.d/default.conf:ro
+  api:
+    depends_on:
+      telegram-fixture:
+        condition: service_started
+    environment:
+      SSL_CERT_FILE: /fixture.crt
+    volumes:
+      - ${TELEGRAM_FIXTURE_DIR:?}/cert.pem:/fixture.crt:ro
+  bot:
+    # dispatch_flow owns the only consumer and records outgoing notifications.
+    command: ["sleep", "infinity"]
