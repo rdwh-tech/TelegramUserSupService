@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/miniapp"
+	minitransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/miniapp"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/rdwh-tech/TelegramUserSupService/internal/auth"
@@ -40,6 +43,8 @@ func Run(ctx context.Context, cfg *config.Config) error {
 			logger.Error("database close failed", "error", err)
 		}
 	}()
+	var miniHandler *minitransport.Handler
+	var miniService *miniapp.Service
 	var dispatcher *dispatch.Service
 	var authHandler *webtransport.Handler
 	var botHandler *bottransport.Handler
@@ -164,6 +169,8 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		dispatcher = dispatch.New(db.DB)
 		dispatcher.Bind(ticketService.AssignReserved, managementService.ReleaseAssigned)
 		authHandler.SetDispatch(dispatcher)
+		miniService = miniapp.New(db.DB, settingsService)
+		miniHandler = minitransport.New(miniService, os.Getenv("MINIAPP_TRUSTED_PROXY"))
 		authHandler.SetTemplateService(companies.NewTemplates(companyRepo))
 		authHandler.SetMessageService(messageService)
 		botHandler.SetMessageService(messageService)
@@ -197,13 +204,32 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	server := &http.Server{
 		Handler: NewRouterWithRealtime(func(readyCtx context.Context) error {
 			return database.Ready(readyCtx, db)
-		}, cfg.Server.ReadinessTimeout, logger, authHandler, botHandler, realtimeHandler),
+		}, cfg.Server.ReadinessTimeout, logger, authHandler, botHandler, realtimeHandler, miniHandler),
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout,
 		IdleTimeout:       cfg.Server.IdleTimeout,
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if miniService != nil {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			tick := time.NewTicker(time.Hour)
+			defer tick.Stop()
+			for {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-tick.C:
+					if miniService.Cleanup(runCtx) != nil {
+						logger.Warn("miniapp cleanup failed")
+					}
+				}
+			}
+		}()
+		defer func() { cancel(); <-done }()
+	}
 	if dispatcher != nil {
 		done := make(chan struct{})
 		go func() { defer close(done); dispatcher.Run(runCtx, logger) }()

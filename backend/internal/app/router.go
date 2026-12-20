@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	minitransport "github.com/rdwh-tech/TelegramUserSupService/internal/transport/miniapp"
 	"log/slog"
 	"net/http"
 	"time"
@@ -25,7 +26,7 @@ func NewRouterWithServices(checkReady func(context.Context) error, readinessTime
 	return NewRouterWithRealtime(checkReady, readinessTimeout, logger, authHandler, botHandler, nil)
 }
 
-func NewRouterWithRealtime(checkReady func(context.Context) error, readinessTimeout time.Duration, logger *slog.Logger, authHandler *webtransport.Handler, botHandler *bottransport.Handler, realtimeHandler http.Handler) http.Handler {
+func NewRouterWithRealtime(checkReady func(context.Context) error, readinessTimeout time.Duration, logger *slog.Logger, authHandler *webtransport.Handler, botHandler *bottransport.Handler, realtimeHandler http.Handler, mini ...*minitransport.Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(RequestID)
 	r.Use(AccessLog(logger))
@@ -57,6 +58,11 @@ func NewRouterWithRealtime(checkReady func(context.Context) error, readinessTime
 	}
 	if botHandler != nil {
 		botHandler.Routes(r)
+	}
+	for _, h := range mini {
+		if h != nil {
+			h.Routes(r)
+		}
 	}
 	if realtimeHandler != nil {
 		r.Handle("/ws", realtimeHandler)
