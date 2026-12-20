@@ -159,6 +159,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		messageService.SetClientFileSource(fileSource)
 		authHandler = webtransport.NewHandlerWithManagement(authService, companyService, staffService, ticketService, settingsService, managementService, logger)
 		botHandler = bottransport.NewHandlerWithSettings(ticketService, settingsService, logger)
+		authHandler.SetTemplateService(companies.NewTemplates(companyRepo))
 		authHandler.SetMessageService(messageService)
 		botHandler.SetMessageService(messageService)
 		authHandler.SetBroadcastService(broadcastService)

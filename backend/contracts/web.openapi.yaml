@@ -8,6 +8,307 @@ servers:
 security:
   - userBearer: []
 paths:
+  "/company/reply-templates":
+    get:
+      operationId: listTemplates
+      tags:
+      - S1
+      summary: Администратор и L1/L2 • listTemplates
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  "$ref": "#/components/schemas/Template"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      parameters:
+      - name: archived
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+      - name: category
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 60
+    post:
+      operationId: createTemplate
+      tags:
+      - S1
+      summary: Администратор • createTemplate
+      security:
+      - userBearer: []
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Template"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - title
+              - category
+              - source
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                category:
+                  type: string
+                  minLength: 1
+                  maxLength: 60
+                source:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+  "/company/reply-templates/{templateId}":
+    put:
+      operationId: replaceTemplate
+      tags:
+      - S1
+      summary: Администратор • replaceTemplate
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Template"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      parameters:
+      - name: templateId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - title
+              - category
+              - source
+              - version
+              - archived
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                category:
+                  type: string
+                  minLength: 1
+                  maxLength: 60
+                source:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+                version:
+                  type: integer
+                  minimum: 1
+                archived:
+                  type: boolean
+  "/tickets/{ticketId}/reply-templates/{templateId}/render":
+    post:
+      operationId: renderTemplate
+      tags:
+      - S1
+      summary: L1/L2 • renderTemplate
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - source
+                - missing
+                - version
+                properties:
+                  source:
+                    type: string
+                  missing:
+                    type: array
+                    items:
+                      type: string
+                  version:
+                    type: integer
+                    minimum: 1
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: templateId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - version
+              properties:
+                version:
+                  type: integer
+                  minimum: 1
+  "/format/preview":
+    post:
+      operationId: previewText
+      tags:
+      - S1
+      summary: Администратор и L1/L2 • previewText
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/RichText"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - source
+              - target
+              properties:
+                source:
+                  type: string
+                  minLength: 1
+                  maxLength: 20000
+                target:
+                  type: string
+                  enum:
+                  - message
+                  - welcome
+                  - faq
+                  - broadcast
   /auth/register:
     post:
       security: []
@@ -231,6 +532,52 @@ components:
     Ticket: { description: Ticket, content: { application/json: { schema: { $ref: '#/components/schemas/Ticket' } } } }
     TicketList: { description: Array shape preserved for the existing client, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Ticket' } } } } }
   schemas:
+    RichText:
+      type: object
+      required:
+      - text
+      - entities
+      properties:
+        text:
+          type: string
+        entities:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Entity"
+    Template:
+      type: object
+      required:
+      - id
+      - title
+      - category
+      - source
+      - version
+      - archived
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+        category:
+          type: string
+          minLength: 1
+          maxLength: 60
+        source:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        version:
+          type: integer
+          minimum: 1
+        archived:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
     Entity:
       type: object
       required:

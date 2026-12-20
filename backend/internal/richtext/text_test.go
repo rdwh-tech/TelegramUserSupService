@@ -90,3 +90,19 @@ func TestExpansionLimitsAndEscapedMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestEscapedRangesAndSource(t *testing.T) {
+	d, e := Parse("  \\* \\{{literal}} 👋 **hi**  ", "md1", 4000)
+	if e != nil || d.Text != "* {{literal}} 👋 hi" || len(d.Entities) != 1 || d.Entities[0].Offset != 17 {
+		t.Fatal(d, e)
+	}
+	source, format := Editable(d.Text, d.Source)
+	if format != "md1" || source != *d.Source || len(d.JSON()) < 3 {
+		t.Fatal(source, format)
+	}
+	if s, f := Editable("plain", nil); s != "plain" || f != "plain" {
+		t.Fatal(s, f)
+	}
+	if _, _, e := Render("\\{{x}}", "", "", 0); e != nil {
+		t.Fatal(e)
+	}
+}

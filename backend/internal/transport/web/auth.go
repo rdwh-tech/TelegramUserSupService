@@ -41,6 +41,7 @@ type StaffService interface {
 	Reject(context.Context, auth.Principal, uuid.UUID) error
 }
 type Handler struct {
+	templates  TemplateService
 	auth       AuthService
 	companies  CompanyService
 	staff      StaffService
@@ -111,6 +112,9 @@ func (h *Handler) Routes(r chi.Router) {
 		p.Get("/api/operator/invitations/pending", h.pending)
 		p.Post("/api/operator/invitations/{invitationId}/accept", h.accept)
 		p.Post("/api/operator/invitations/{invitationId}/reject", h.reject)
+		if h.templates != nil {
+			h.templateRoutes(p)
+		}
 		if h.tickets != nil {
 			h.ticketRoutes(p)
 		}
@@ -363,6 +367,14 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code, message = 422, "VALIDATION_ERROR", "Request validation failed"
 	case errors.Is(err, companies.ErrSettingsValidation), errors.Is(err, companies.ErrTokenInvalid):
 		status, code, message = 422, "VALIDATION_ERROR", "Request validation failed"
+	case errors.Is(err, companies.ErrVersion):
+		status, code, message = 409, "VERSION_CONFLICT", "Template changed"
+	case errors.Is(err, companies.ErrTaken):
+		status, code, message = 409, "TEMPLATE_TITLE_TAKEN", "Title in use"
+	case errors.Is(err, companies.ErrArchived):
+		status, code, message = 409, "TEMPLATE_ARCHIVED", "Template archived"
+	case errors.Is(err, companies.ErrMismatch):
+		status, code, message = 422, "IDEMPOTENCY_MISMATCH", "Request key reused"
 	case errors.Is(err, companies.ErrSettingsNotFound):
 		status, code, message = 404, "NOT_FOUND", "Resource not found"
 	case errors.Is(err, companies.ErrBotReplacementDeferred):
