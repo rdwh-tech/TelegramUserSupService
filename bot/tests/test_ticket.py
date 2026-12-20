@@ -25,12 +25,14 @@ class TicketHandlerTests(unittest.IsolatedAsyncioTestCase):
             id=123,
             username="test_user",
             full_name="Test User",
+            first_name="Test",
         )
 
         self.message = Mock(spec=Message)
         self.message.from_user = self.user
         self.message.chat = SimpleNamespace(id=456)
-        self.message.answer = AsyncMock()
+        self.message.message_id = 500
+        self.message.answer = AsyncMock(return_value=SimpleNamespace(message_id=500))
         self.message.edit_text = AsyncMock()
 
         self.callback = Mock()
@@ -47,7 +49,7 @@ class TicketHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.state.get_data = AsyncMock(
             return_value={
-                "create_idempotency_key": "test-key"
+                "create_idempotency_key": "test-key", "create_prompt_message_id": 500
             }
         )
 
@@ -112,6 +114,9 @@ class TicketHandlerTests(unittest.IsolatedAsyncioTestCase):
             ticket_id="existing-1",
             ticket_number=11,
             create_idempotency_key=None,
+            create_prompt_message_id=None,
+            reopen_ticket_id=None,
+            reopen_prompt_message_id=None,
         )
         self.api.create_ticket.assert_not_awaited()
 
@@ -125,6 +130,7 @@ class TicketHandlerTests(unittest.IsolatedAsyncioTestCase):
             telegram_chat_id=456,
             telegram_username="test_user",
             telegram_full_name="Test User",
+            first_name="Test",
             idempotency_key="test-key",
         )
 
@@ -293,6 +299,9 @@ class TicketHandlerTests(unittest.IsolatedAsyncioTestCase):
             ticket_id="active-2",
             ticket_number=43,
             create_idempotency_key=None,
+            create_prompt_message_id=None,
+            reopen_ticket_id=None,
+            reopen_prompt_message_id=None,
         )
 
 if __name__ == "__main__":

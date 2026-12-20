@@ -111,7 +111,8 @@ class BroadcastTests(unittest.IsolatedAsyncioTestCase):
     async def test_sends_and_reports_cumulative_final_result(self):
         await self.deliver()
         self.bot.send_message.assert_has_awaits(
-            [call(101, "System maintenance"), call(102, "System maintenance")]
+            [call(101, "System maintenance", parse_mode=None, entities=[]),
+             call(102, "System maintenance", parse_mode=None, entities=[])]
         )
         self.api.get_broadcast_recipients.assert_awaited_once_with(
             self.campaign_id, cursor=None, limit=PAGE_SIZE
