@@ -11,10 +11,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/messages"
 	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/models"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/storage"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"io"
 	"net/url"
 	"os"
 	"strconv"
@@ -203,5 +206,63 @@ func TestLifecycle(t *testing.T) {
 	}
 	if _, e = s.Rate(ctx, p, next, 5); e != Stale {
 		t.Fatal(e)
+	}
+}
+func TestDirect(t *testing.T) {
+	s, p, ticket := opened(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	store, e := storage.NewLocal(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.SetStorage(store)
+	c := Command{uuid.New(), ticket.ID, 1}
+	files := []messages.Upload{{FileName: "file.txt", Data: []byte("hello")}}
+	var msg Message
+	for i := 0; i < 2; i++ {
+		raw, e := s.Send(ctx, p, c, "**plain**", files)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = json.Unmarshal(raw, &msg); e != nil || msg.Seq != 1 || len(msg.Attachments) != 1 || msg.Text != "**plain**" || string(msg.Entities) != "[]" {
+			t.Fatal(string(raw), e)
+		}
+	}
+	id := msg.Attachments[0].ID
+	_, file, e := s.Download(ctx, p, id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	data, e := io.ReadAll(file)
+	file.Close()
+	if e != nil || string(data) != "hello" {
+		t.Fatal(e)
+	}
+	other := p
+	other.ClientID = uuid.New()
+	if _, _, e = s.Download(ctx, other, id); e != NotFound {
+		t.Fatal(e)
+	}
+	if _, e = s.Send(ctx, other, c, "hello", files); e != NotFound {
+		t.Fatal(e)
+	}
+	files[0].Data = []byte("changed")
+	if _, e = s.Send(ctx, p, c, "**plain**", files); e != Mismatch {
+		t.Fatal(e)
+	}
+	entries, e := os.ReadDir(root)
+	if e != nil || len(entries) != 1 {
+		t.Fatal(e, entries)
+	}
+	for _, name := range []string{"../bad.txt", "bad.pdf", "bad.zip", "bad.docx"} {
+		files[0].FileName = name
+		if _, e = s.Send(ctx, p, c, "", files); e != Invalid {
+			t.Fatal(name, e)
+		}
+	}
+	var count int64
+	if e = s.db.Raw("SELECT count(*) FROM ticket_messages m JOIN message_attachments a ON a.message_id=m.id WHERE m.telegram_message_id IS NULL AND a.telegram_file_id IS NULL").Scan(&count).Error; e != nil || count != 1 {
+		t.Fatal(e, count)
 	}
 }

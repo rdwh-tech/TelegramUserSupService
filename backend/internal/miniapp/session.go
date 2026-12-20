@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/platform/storage"
 	"net/url"
 	"sort"
 	"strconv"
@@ -53,6 +54,7 @@ type Tokens interface {
 }
 type Service struct {
 	db     *gorm.DB
+	files  *storage.Local
 	tokens Tokens
 	clock  func() time.Time
 }
@@ -207,6 +209,13 @@ func (s *Service) Cleanup(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
+	}
+	if s.files != nil {
+		return s.files.Reconcile(ctx, s.clock().Add(-24*time.Hour), func(id uuid.UUID) (bool, error) {
+			var found bool
+			err := s.db.WithContext(ctx).Raw("SELECT EXISTS(SELECT 1 FROM message_attachments WHERE id=?)", id).Scan(&found).Error
+			return found, err
+		})
 	}
 	return nil
 }
