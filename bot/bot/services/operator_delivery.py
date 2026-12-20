@@ -1,8 +1,8 @@
 import json
 from uuid import UUID
 
-MAX_CAPTION = 1024
-MAX_TEXT = 4096
+from .formatted_delivery import MAX_CAPTION, PartLedger, text_parts, utf16_length
+
 DELIVERY_RESULT_TTL_SECONDS = 24 * 60 * 60
 
 class InvalidOperatorMessageError(ValueError):
@@ -41,10 +41,6 @@ def _message_data(payload: dict) -> tuple[str, str | None, list[dict]]:
         raise InvalidOperatorMessageError("operator message has no content")
     return str(parsed), content, attachments
 
-def _chunks(text: str):
-    for start in range(0, len(text), MAX_TEXT):
-        yield text[start : start + MAX_TEXT]
-
 async def deliver_operator_message(
     *,
     bot: object,
@@ -53,6 +49,7 @@ async def deliver_operator_message(
     chat_id: int,
     redis: object | None = None,
     company_id: str | None = None,
+    event_id: str | None = None,
 ) -> None:
     from aiogram.exceptions import (
         TelegramAPIError,
@@ -114,26 +111,31 @@ async def deliver_operator_message(
         )
         return
 
+    ledger = PartLedger(
+        redis, f"bot:parts:{company_id}:{event_id or message_id}:{chat_id}",
+        DELIVERY_RESULT_TTL_SECONDS,
+    )
+    entities = payload.get("entities") or []
     last_telegram_id = None
+    part_number = 0
     try:
-        if not files:
-            for chunk in _chunks(content):
-                sent = await bot.send_message(chat_id, chunk)
-                last_telegram_id = sent.message_id
-        else:
-            caption = content if content and len(content) <= MAX_CAPTION else None
-            if content and caption is None:
-                for chunk in _chunks(content):
-                    sent = await bot.send_message(chat_id, chunk)
-                    last_telegram_id = sent.message_id
-            for index, (file_type, data, file_name) in enumerate(files):
-                file = BufferedInputFile(data, filename=file_name)
-                file_caption = caption if index == 0 else None
-                if file_type == "photo":
-                    sent = await bot.send_photo(chat_id, file, caption=file_caption)
-                else:
-                    sent = await bot.send_document(chat_id, file, caption=file_caption)
-                last_telegram_id = sent.message_id
+        caption = content if files and content and utf16_length(content) <= MAX_CAPTION else None
+        if content and caption is None:
+            for part in text_parts(content, entities):
+                last_telegram_id = await ledger.deliver(
+                    part_number, bot.send_message, chat_id, part.text, entities=part.entities
+                )
+                part_number += 1
+        for index, (file_type, data, file_name) in enumerate(files):
+            file = BufferedInputFile(data, filename=file_name)
+            file_caption = caption if index == 0 else None
+            caption_entities = text_parts(caption, entities, MAX_CAPTION)[0].entities if file_caption else []
+            send = bot.send_photo if file_type == "photo" else bot.send_document
+            last_telegram_id = await ledger.deliver(
+                part_number, send, chat_id, file, entities=caption_entities,
+                is_caption=True, caption=file_caption,
+            )
+            part_number += 1
     except (TelegramNetworkError, TelegramServerError, TelegramRetryAfter):
         raise
     except TelegramAPIError as exc:
