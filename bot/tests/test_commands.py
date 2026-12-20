@@ -24,6 +24,7 @@ class CommandHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.state = SimpleNamespace(
+            get_data=AsyncMock(return_value={}),
             clear=AsyncMock(),
             set_state=AsyncMock(),
             update_data=AsyncMock(),

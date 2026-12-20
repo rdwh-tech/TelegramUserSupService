@@ -107,6 +107,39 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         self.context.clear.assert_not_awaited()
         self.bot.send_message.assert_not_awaited()
 
+    async def test_close_after_miniapp_rating_does_not_restore_rating(self):
+        event = self.event("ticket.closed")
+        event.payload["request_rating"] = True
+        self.context.get_data.return_value = {"ticket_id": self.ticket_id}
+        api = Mock()
+        api.get_client_context = AsyncMock(return_value={"active_ticket": None, "pending_rating": None})
+        handler = BotEventHandler(bot=self.bot, fsm=self.fsm, api=api)
+        await handler(event)
+        self.bot.send_message.assert_awaited_once_with(123, "Ваше обращение завершено.")
+        self.context.set_state.assert_awaited_once_with(BotState.MAIN_MENU)
+
+    async def test_delayed_close_does_not_destroy_reopened_dialog(self):
+        event = self.event("ticket.closed")
+        event.payload["request_rating"] = True
+        api = Mock()
+        api.get_client_context = AsyncMock(return_value={
+            "active_ticket": {"ticket_id": self.ticket_id, "ticket_number": 1042}, "pending_rating": None,
+        })
+        handler = BotEventHandler(bot=self.bot, fsm=self.fsm, api=api)
+        await handler(event)
+        self.bot.send_message.assert_not_awaited()
+        self.context.set_state.assert_awaited_once_with(BotState.ACTIVE_DIALOG)
+
+    async def test_miniapp_notification_uses_ticket_uuid(self):
+        from bot.services.miniapp import MiniApp
+
+        event = self.event("ticket.taken")
+        app = MiniApp("https://example.test", event.company_id)
+        handler = BotEventHandler(bot=self.bot, fsm=self.fsm, miniapp=app)
+        await handler(event)
+        self.assertEqual(self.bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard[-1][0].web_app.url,
+                         app.url(self.ticket_id))
+
     async def test_invalid_payload_causes_no_side_effects(self):
         event = self.event("ticket.taken")
         event.payload["telegram_chat_id"] = True

@@ -7,6 +7,12 @@ from bot.keyboards.csat import csat_keyboard
 from bot.states import BotState
 
 from .broadcast_delivery import send_broadcast
+from .client_context import (
+    apply_context,
+    clear_preserving_pending,
+    remember_rating_prompt,
+)
+from .miniapp import with_miniapp
 from .mq_events import BotEvent
 from .operator_delivery import deliver_operator_message
 from .system_events import (
@@ -51,6 +57,8 @@ class BotEventHandler:
     replacement_requested: bool = False
 
     redis: object | None = None  # Delivery results and broadcast ledger
+    miniapp: object | None = None
+    event_isolation: object | None = None
 
     async def __call__(self, event: BotEvent) -> None:
         if event.event_type not in {
@@ -93,11 +101,12 @@ class BotEventHandler:
             return
 
         chat_id, ticket_id, ticket_number = _required_ticket(event.payload)
+        keyboard = {"reply_markup": with_miniapp(self.miniapp, ticket_id=ticket_id)} if self.miniapp else {}
 
         if event.event_type == "ticket.status_changed":
             text = ticket_status_notification(event.payload, ticket_number)
             if text is not None:
-                await self.bot.send_message(chat_id, text)
+                await self.bot.send_message(chat_id, text, **keyboard)
             return
 
         if event.event_type == "message.operator":
@@ -115,11 +124,11 @@ class BotEventHandler:
             return
 
         if event.event_type == "ticket.taken":
-            await self.bot.send_message(chat_id, texts.OPERATOR_CONNECTED)
+            await self.bot.send_message(chat_id, texts.OPERATOR_CONNECTED, **keyboard)
             return
 
         if event.event_type == "ticket.escalated":
-            await self.bot.send_message(chat_id, texts.TICKET_ESCALATED)
+            await self.bot.send_message(chat_id, texts.TICKET_ESCALATED, **keyboard)
             return
 
         request_rating = event.payload.get("request_rating")
@@ -129,6 +138,22 @@ class BotEventHandler:
         context = self.fsm.get_context(
             bot=self.bot, chat_id=chat_id, user_id=chat_id
         )
+        if self.event_isolation is None:
+            await self._close_ticket(context, chat_id, ticket_id, ticket_number, request_rating, keyboard)
+        else:
+            async with self.event_isolation.lock(context.key):
+                await self._close_ticket(context, chat_id, ticket_id, ticket_number, request_rating, keyboard)
+
+    async def _close_ticket(self, context, chat_id, ticket_id, ticket_number, request_rating, keyboard):
+        if self.api is not None:
+            current = await self.api.get_client_context(chat_id)
+            active = current.get("active_ticket")
+            pending = current.get("pending_rating")
+            if active or (pending and pending.get("ticket_id") != ticket_id):
+                # The close was overtaken by a reopen, another ticket or a newer rating.
+                await apply_context(context, current)
+                return
+            request_rating = request_rating and bool(pending and pending.get("ticket_id") == ticket_id)
         data = await context.get_data()
         current_ticket_id = data.get("ticket_id")
 
@@ -137,20 +162,21 @@ class BotEventHandler:
             return
 
         if request_rating:
-            await self.bot.send_message(
+            sent = await self.bot.send_message(
                 chat_id,
                 texts.TICKET_CLOSED_CSAT,
-                reply_markup=csat_keyboard(ticket_id),
+                reply_markup=with_miniapp(self.miniapp, csat_keyboard(ticket_id), ticket_id),
             )
-            await context.clear()
+            await clear_preserving_pending(context)
             await context.set_state(BotState.CSAT_RATING)
             await context.update_data(
                 pending_rating_ticket_id=ticket_id,
                 pending_rating_ticket_number=ticket_number,
             )
+            await remember_rating_prompt(context, sent, ticket_id)
             return
 
-        await self.bot.send_message(chat_id, "Ваше обращение завершено.")
+        await self.bot.send_message(chat_id, "Ваше обращение завершено.", **keyboard)
         if current_ticket_id == ticket_id:
-            await context.clear()
+            await clear_preserving_pending(context)
             await context.set_state(BotState.MAIN_MENU)
