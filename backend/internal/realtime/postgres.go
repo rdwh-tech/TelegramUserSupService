@@ -54,6 +54,12 @@ func (r *PostgresRepository) Ticket(ctx context.Context, companyID, ticketID uui
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			Client: Client{ID: client.ID, TelegramUserID: client.TelegramUserID, TelegramChatID: client.TelegramChatID,
 				Username: client.Username, FullName: client.FullName, CreatedAt: client.CreatedAt}}
+		result.QueuedAt, result.AssignmentID = row.QueuedAt, row.AssignmentID
+		if row.QueuedAt != nil {
+			if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM ticket_offers WHERE company_id=? AND ticket_id=? AND outcome IS NULL)", companyID, ticketID).Scan(&result.Reserved).Error; err != nil {
+				return r.failure(ctx, "load reservation", err)
+			}
+		}
 		var metric models.TicketSLAMetric
 		e = tx.WithContext(ctx).Where("ticket_id = ?", ticketID).Take(&metric).Error
 		if e == nil {

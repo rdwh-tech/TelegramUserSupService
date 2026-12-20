@@ -246,7 +246,7 @@ func ticketDTO(t Ticket) map[string]any {
 	if t.Client.FullName != nil {
 		name = *t.Client.FullName
 	}
-	return map[string]any{"id": t.ID, "ticketNumber": t.Number, "companyId": t.CompanyID, "clientId": t.ClientID,
+	return map[string]any{"queuedAt": t.QueuedAt, "assignmentId": t.AssignmentID, "reserved": t.Reserved, "id": t.ID, "ticketNumber": t.Number, "companyId": t.CompanyID, "clientId": t.ClientID,
 		"client": map[string]any{"id": t.Client.ID, "companyId": t.CompanyID, "telegramUserId": t.Client.TelegramUserID,
 			"telegramChatId": t.Client.TelegramChatID, "username": t.Client.Username, "fullName": name, "createdAt": t.Client.CreatedAt},
 		"assignedOperatorId": t.AssignedOperatorID, "status": t.Status, "escalationLevel": t.Level,

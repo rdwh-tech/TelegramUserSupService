@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -9,7 +10,15 @@ import (
 	"net/http"
 )
 
-func (h *Handler) SetDispatch(s *dispatch.Service) { h.dispatch = s }
+type DispatchService interface {
+	Settings(context.Context, dispatch.Actor, string, int64) (dispatch.Settings, error)
+	Operators(context.Context, dispatch.Actor) ([]dispatch.Presence, error)
+	Desk(context.Context, dispatch.Actor, bool, string, int64) (dispatch.Desk, error)
+	Decide(context.Context, dispatch.Actor, uuid.UUID, uuid.UUID, bool) (dispatch.Decision, error)
+	Release(context.Context, dispatch.Actor, uuid.UUID, uuid.UUID, uuid.UUID, string) (dispatch.Released, error)
+}
+
+func (h *Handler) SetDispatch(s DispatchService) { h.dispatch = s }
 func dispatchActor(r *http.Request) dispatch.Actor {
 	u := principal(r).User
 	if u.CompanyID == nil || u.IsBlocked {
@@ -43,6 +52,10 @@ func (h *Handler) dispatchRoutes(r chi.Router) {
 		r.Post("/api/operator/offers/{offerId}/"+action, func(w http.ResponseWriter, r *http.Request) {
 			id, _ := uuid.Parse(chi.URLParam(r, "offerId"))
 			key, _ := uuid.Parse(r.Header.Get("Idempotency-Key"))
+			if id == uuid.Nil || key == uuid.Nil {
+				dispatchReply(w, r, nil, dispatch.Invalid)
+				return
+			}
 			out, err := h.dispatch.Decide(r.Context(), dispatchActor(r), key, id, action == "accept")
 			dispatchReply(w, r, out, err)
 		})
@@ -54,7 +67,7 @@ func (h *Handler) dispatchRoutes(r chi.Router) {
 			AssignmentID uuid.UUID
 			Reason       string
 		}
-		if decode(r, &in) != nil {
+		if id == uuid.Nil || key == uuid.Nil || decode(r, &in) != nil {
 			dispatchReply(w, r, nil, dispatch.Invalid)
 			return
 		}
