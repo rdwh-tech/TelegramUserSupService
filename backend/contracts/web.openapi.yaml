@@ -8,6 +8,361 @@ servers:
 security:
   - userBearer: []
 paths:
+  "/company/dispatch":
+    get:
+      operationId: getDispatchSettings
+      tags:
+      - S2
+      summary: Администратор и L1/L2 • getDispatchSettings
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Settings"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    put:
+      operationId: setDispatchMode
+      tags:
+      - S2
+      summary: Администратор • setDispatchMode
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Settings"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - mode
+              - version
+              properties:
+                mode:
+                  type: string
+                  enum:
+                  - manual
+                  - auto
+                version:
+                  type: integer
+                  minimum: 1
+  "/company/dispatch/operators":
+    get:
+      operationId: listPresence
+      tags:
+      - S2
+      summary: Администратор • listPresence
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  "$ref": "#/components/schemas/Presence"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/operator/dispatch":
+    get:
+      operationId: getDesk
+      tags:
+      - S2
+      summary: L1/L2 • getDesk
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Desk"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/operator/dispatch/heartbeat":
+    post:
+      operationId: heartbeat
+      tags:
+      - S2
+      summary: L1/L2 • heartbeat
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Desk"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      description: Без тела. Раз в 15 секунд, сервер вычисляет offline через 45 секунд.
+  "/operator/dispatch/availability":
+    put:
+      operationId: setAvailability
+      tags:
+      - S2
+      summary: L1/L2 • setAvailability
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Desk"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - availability
+              - version
+              properties:
+                availability:
+                  type: string
+                  enum:
+                  - available
+                  - lunch
+                  - break
+                  - off_shift
+                version:
+                  type: integer
+                  minimum: 1
+  "/operator/offers/{offerId}/accept":
+    post:
+      operationId: acceptOffer
+      tags:
+      - S2
+      summary: L1/L2 • acceptOffer
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Decision"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      parameters:
+      - name: offerId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+  "/operator/offers/{offerId}/skip":
+    post:
+      operationId: skipOffer
+      tags:
+      - S2
+      summary: L1/L2 • skipOffer
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Decision"
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      parameters:
+      - name: offerId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+  "/tickets/{ticketId}/release":
+    post:
+      operationId: releaseTicket
+      tags:
+      - S2
+      summary: Администратор • releaseTicket
+      security:
+      - userBearer: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - ticketId
+                - queuedAt
+                properties:
+                  ticketId:
+                    type: string
+                    format: uuid
+                  queuedAt:
+                    type: string
+                    format: date-time
+        default:
+          description: Ошибка запроса. Для выбора действия клиент использует error.code, для диагностики — error.request_id.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '409':
+          description: Конфликт состояния ресурса
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - assignmentId
+              - reason
+              properties:
+                assignmentId:
+                  type: string
+                  format: uuid
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
   "/company/reply-templates":
     get:
       operationId: listTemplates
@@ -532,6 +887,192 @@ components:
     Ticket: { description: Ticket, content: { application/json: { schema: { $ref: '#/components/schemas/Ticket' } } } }
     TicketList: { description: Array shape preserved for the existing client, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Ticket' } } } } }
   schemas:
+    Offer:
+      type: object
+      required:
+      - id
+      - ticketId
+      - ticketNumber
+      - level
+      - queuedAt
+      - offeredAt
+      - expiresAt
+      - canSkip
+      properties:
+        id:
+          type: string
+          format: uuid
+        ticketId:
+          type: string
+          format: uuid
+        ticketNumber:
+          type: integer
+          minimum: 1
+        level:
+          type: string
+          enum:
+          - l1
+          - l2
+        queuedAt:
+          type: string
+          format: date-time
+        offeredAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        canSkip:
+          type: boolean
+    Presence:
+      type: object
+      required:
+      - operatorId
+      - level
+      - availability
+      - online
+      - activeTicketId
+      - skipsUsed
+      - version
+      - lastSeenAt
+      properties:
+        operatorId:
+          type: string
+          format: uuid
+        level:
+          type: string
+          enum:
+          - l1
+          - l2
+        availability:
+          type: string
+          enum:
+          - available
+          - lunch
+          - break
+          - off_shift
+        online:
+          type: boolean
+        activeTicketId:
+          type: string
+          format: uuid
+          nullable: true
+        skipsUsed:
+          type: integer
+          minimum: 0
+          maximum: 2
+        version:
+          type: integer
+          minimum: 1
+        lastSeenAt:
+          type: string
+          format: date-time
+          nullable: true
+    Settings:
+      type: object
+      required:
+      - mode
+      - version
+      - offerSeconds
+      - skipLimit
+      - cooldownSeconds
+      - offlineSeconds
+      properties:
+        mode:
+          type: string
+          enum:
+          - manual
+          - auto
+        version:
+          type: integer
+          minimum: 1
+        offerSeconds:
+          type: integer
+          minimum: 1
+        skipLimit:
+          type: integer
+          minimum: 1
+        cooldownSeconds:
+          type: integer
+          minimum: 1
+        offlineSeconds:
+          type: integer
+          minimum: 1
+    Desk:
+      type: object
+      required:
+      - serverTime
+      - settings
+      - presence
+      - offer
+      properties:
+        serverTime:
+          type: string
+          format: date-time
+        settings:
+          "$ref": "#/components/schemas/Settings"
+        presence:
+          "$ref": "#/components/schemas/Presence"
+        offer:
+          type: object
+          required:
+          - id
+          - ticketId
+          - ticketNumber
+          - level
+          - queuedAt
+          - offeredAt
+          - expiresAt
+          - canSkip
+          properties:
+            id:
+              type: string
+              format: uuid
+            ticketId:
+              type: string
+              format: uuid
+            ticketNumber:
+              type: integer
+              minimum: 1
+            level:
+              type: string
+              enum:
+              - l1
+              - l2
+            queuedAt:
+              type: string
+              format: date-time
+            offeredAt:
+              type: string
+              format: date-time
+            expiresAt:
+              type: string
+              format: date-time
+            canSkip:
+              type: boolean
+          nullable: true
+    Decision:
+      type: object
+      required:
+      - offerId
+      - ticketId
+      - outcome
+      - decidedAt
+      properties:
+        offerId:
+          type: string
+          format: uuid
+        ticketId:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum:
+          - accepted
+          - skipped
+        decidedAt:
+          type: string
+          format: date-time
     RichText:
       type: object
       required:
@@ -637,13 +1178,16 @@ components:
     Client: { type: object, required: [id, companyId, telegramUserId, telegramChatId, username, fullName, createdAt], properties: { id: { type: string, format: uuid }, companyId: { type: string, format: uuid }, telegramUserId: { type: integer, format: int64 }, telegramChatId: { type: integer, format: int64 }, username: { type: string, nullable: true }, fullName: { type: string }, createdAt: { type: string, format: date-time } } }
     Ticket:
       type: object
-      required: [id, ticketNumber, companyId, clientId, client, assignedOperatorId, slaPolicyId, status, escalationLevel, firstMessagePreview, escalationReason, escalatedByUserId, escalatedAt, firstResponseAt, closedAt, createdAt, updatedAt]
+      required: [reserved, queuedAt, assignmentId, id, ticketNumber, companyId, clientId, client, assignedOperatorId, slaPolicyId, status, escalationLevel, firstMessagePreview, escalationReason, escalatedByUserId, escalatedAt, firstResponseAt, closedAt, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         ticketNumber: { type: integer }
         companyId: { type: string, format: uuid }
         clientId: { type: string, format: uuid }
         client: { $ref: '#/components/schemas/Client' }
+        reserved: { type: boolean }
+        queuedAt: { type: string, format: date-time, nullable: true }
+        assignmentId: { type: string, format: uuid, nullable: true }
         assignedOperatorId: { type: string, format: uuid, nullable: true }
         lastOperatorId: { type: string, format: uuid, nullable: true }
         assignedOperatorName: { type: string, nullable: true }

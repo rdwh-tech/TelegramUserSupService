@@ -44,6 +44,8 @@ type envelope struct {
 }
 
 type payload struct {
+	Version            int64      `json:"version"`
+	Level              string     `json:"level"`
 	TicketID           uuid.UUID  `json:"ticket_id"`
 	MessageID          uuid.UUID  `json:"message_id"`
 	OperatorID         uuid.UUID  `json:"operator_id"`
@@ -103,7 +105,7 @@ func validRouting(routing, kind string) bool {
 	switch kind {
 	case "sla.metrics_updated", "sla.breached":
 		return routing == "api."+kind || routing == "realtime."+kind
-	case "message.delivery_updated", "operator.invited":
+	case "dispatch.operator_changed", "dispatch.queue_changed", "dispatch.mode_changed", "message.delivery_updated", "operator.invited":
 		return routing == "realtime."+kind
 	default:
 		return routing == "analytics."+kind
@@ -126,6 +128,28 @@ func (p *Processor) markSeen(id uuid.UUID) {
 
 func (p *Processor) project(ctx context.Context, e envelope, data payload) (*Notification, error) {
 	switch e.EventType {
+	case "dispatch.operator_changed", "dispatch.mode_changed", "dispatch.queue_changed":
+		n := &Notification{EventID: e.EventID, CompanyID: e.CompanyID, Type: e.EventType, Audience: e.EventType}
+		switch e.EventType {
+		case "dispatch.operator_changed":
+			if data.OperatorID == uuid.Nil || data.Version < 1 {
+				return nil, ErrInvalidEvent
+			}
+			n.UserID = &data.OperatorID
+			n.Payload = map[string]any{"operatorId": data.OperatorID, "version": data.Version}
+		case "dispatch.queue_changed":
+			if data.TicketID == uuid.Nil || data.Level != "l1" && data.Level != "l2" {
+				return nil, ErrInvalidEvent
+			}
+			n.Line = data.Level
+			n.Payload = map[string]any{"ticketId": data.TicketID, "level": data.Level}
+		default:
+			if data.Version < 1 {
+				return nil, ErrInvalidEvent
+			}
+			n.Payload = map[string]any{"version": data.Version}
+		}
+		return n, nil
 	case "ticket.created", "ticket.assigned", "ticket.status_changed", "message.created", "message.delivery_updated", "sla.metrics_updated", "sla.breached":
 		if data.TicketID == uuid.Nil && e.EventType != "message.delivery_updated" {
 			return nil, ErrInvalidEvent

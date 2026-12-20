@@ -31,6 +31,9 @@ type Client struct {
 }
 
 type Ticket struct {
+	QueuedAt            *time.Time
+	AssignmentID        *uuid.UUID
+	Reserved            bool
 	ID                  uuid.UUID
 	TicketNumber        int64
 	CompanyID           uuid.UUID

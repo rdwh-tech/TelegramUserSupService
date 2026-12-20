@@ -40,6 +40,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 			logger.Error("database close failed", "error", err)
 		}
 	}()
+	var dispatcher *dispatch.Service
 	var authHandler *webtransport.Handler
 	var botHandler *bottransport.Handler
 	var realtimeHub *realtime.Hub
@@ -160,7 +161,9 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		messageService.SetClientFileSource(fileSource)
 		authHandler = webtransport.NewHandlerWithManagement(authService, companyService, staffService, ticketService, settingsService, managementService, logger)
 		botHandler = bottransport.NewHandlerWithSettings(ticketService, settingsService, logger)
-		authHandler.SetDispatch(dispatch.New(db.DB))
+		dispatcher = dispatch.New(db.DB)
+		dispatcher.Bind(ticketService.AssignReserved, managementService.ReleaseAssigned)
+		authHandler.SetDispatch(dispatcher)
 		authHandler.SetTemplateService(companies.NewTemplates(companyRepo))
 		authHandler.SetMessageService(messageService)
 		botHandler.SetMessageService(messageService)
@@ -201,6 +204,11 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if dispatcher != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); dispatcher.Run(runCtx, logger) }()
+		defer func() { cancel(); <-done }()
+	}
 	var workerResult chan error
 	var consumerResult chan error
 	if cfg.Rabbit.URL != "" {

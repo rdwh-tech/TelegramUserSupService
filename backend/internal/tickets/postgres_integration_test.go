@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/dispatch"
+	"github.com/rdwh-tech/TelegramUserSupService/internal/staff"
 	"net/url"
 	"os"
 	"strings"
@@ -22,37 +24,7 @@ import (
 )
 
 func TestPostgresRepositoryScopesQueueAndLoadsClient(t *testing.T) {
-	base := os.Getenv("TEST_DSN")
-	if base == "" {
-		t.Fatal("TEST_DSN is required")
-	}
-	admin, err := gorm.Open(postgres.Open(base), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := "tickets_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	if err := admin.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := admin.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error; err != nil {
-			t.Errorf("drop schema: %v", err)
-		}
-	})
-	parsed, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := parsed.Query()
-	q.Set("search_path", schema)
-	parsed.RawQuery = q.Encode()
-	db, err := gorm.Open(postgres.Open(parsed.String()), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := models.MigrateUp(db); err != nil {
-		t.Fatal(err)
-	}
+	db := ticketDB(t)
 	companyID, otherID, clientID, secondClientID, policyID, scheduleID, ticketID, escalatedID, operatorID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for _, id := range []uuid.UUID{companyID, otherID} {
 		if err := db.Exec(`INSERT INTO companies(id, name) VALUES (?, 'Test')`, id).Error; err != nil {
@@ -438,5 +410,116 @@ func TestPostgresRepositoryScopesQueueAndLoadsClient(t *testing.T) {
 	clientContext, err = service.GetBotClientContext(context.Background(), companyID, 99)
 	if err != nil || clientContext.PendingRating != nil || clientContext.ActiveTicket == nil {
 		t.Fatalf("rated client context=%+v err=%v", clientContext, err)
+	}
+}
+
+func ticketDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	base := os.Getenv("TEST_DSN")
+	if base == "" {
+		t.Fatal("TEST_DSN is required")
+	}
+	admin, err := gorm.Open(postgres.Open(base), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "tickets_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err := admin.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := admin.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error; err != nil {
+			t.Errorf("drop schema: %v", err)
+		}
+	})
+	parsed, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := parsed.Query()
+	q.Set("search_path", schema)
+	parsed.RawQuery = q.Encode()
+	db, err := gorm.Open(postgres.Open(parsed.String()), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := models.MigrateUp(db); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func TestDispatchAcceptAndRelease(t *testing.T) {
+	db := ticketDB(t)
+	ctx := context.Background()
+	co, policy, schedule := uuid.New(), uuid.New(), uuid.New()
+	op := dispatch.Actor{Company: co, ID: uuid.New(), Role: "operator_l1"}
+	admin := dispatch.Actor{Company: co, ID: uuid.New(), Role: "admin"}
+	exec := func(q string, args ...any) {
+		if err := db.Exec(q, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO companies(id,name) VALUES(?,'test')", co)
+	for _, a := range []dispatch.Actor{op, admin} {
+		exec("INSERT INTO users(id,company_id,role,login,password_hash,full_name) VALUES(?,?,?,?,'x','test')", a.ID, co, a.Role, a.Role)
+	}
+	exec("INSERT INTO company_sla_policies(id,company_id) VALUES(?,?)", policy, co)
+	exec("INSERT INTO company_schedule_versions(id,company_id,version,schedule) VALUES(?,?,1,'[]')", schedule, co)
+	id, client := uuid.New(), uuid.New()
+	exec("INSERT INTO clients(id,company_id,telegram_user_id,telegram_chat_id) VALUES(?,?,1,1)", client, co)
+	exec("INSERT INTO tickets(id,company_id,client_id,sla_policy_id,schedule_version_id,status,escalation_level) VALUES(?,?,?,?,?,'new','l1')", id, co, client, policy, schedule)
+	exec("INSERT INTO ticket_cycles(ticket_id,cycle_number,sla_policy_id,schedule_version_id,escalation_level,started_at) VALUES(?,1,?,?,'l1',now())", id, policy, schedule)
+	repo, _ := NewPostgresRepository(db, nil)
+	svc, _ := NewService(repo, nil)
+	sr, _ := staff.NewPostgresRepository(db, nil)
+	mgmt, _ := staff.NewManagementService(sr, nil)
+	s := dispatch.New(db)
+	s.Bind(svc.AssignReserved, mgmt.ReleaseAssigned)
+	if _, err := s.Settings(ctx, admin, "auto", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Desk(ctx, op, false, "available", 1); err != nil {
+		t.Fatal(err)
+	}
+	p := auth.Principal{User: auth.User{ID: op.ID, CompanyID: &co, Role: auth.RoleOperatorL1}}
+	if _, err := svc.Assign(ctx, p, id); err != dispatch.Auto {
+		t.Fatal(err)
+	}
+	if made, err := s.Step(ctx, co); err != nil || !made {
+		t.Fatal(made, err)
+	}
+	d, err := s.Desk(ctx, op, false, "", 0)
+	if err != nil || d.Offer == nil {
+		t.Fatal(d, err)
+	}
+	queued, err := svc.Get(ctx, p, id)
+	if err != nil || !queued.Reserved || queued.QueuedAt == nil || queued.AssignmentID != nil {
+		t.Fatal(queued, err)
+	}
+	key := uuid.New()
+	for i := 0; i < 2; i++ {
+		if out, err := s.Decide(ctx, op, key, d.Offer.ID, true); err != nil || out.Outcome != "accepted" {
+			t.Fatal(out, err)
+		}
+	}
+	assigned, err := svc.Get(ctx, p, id)
+	if err != nil || assigned.AssignmentID == nil || assigned.QueuedAt != nil || assigned.Reserved {
+		t.Fatal(assigned, err)
+	}
+	if _, err = s.Release(ctx, admin, uuid.New(), id, uuid.New(), "test"); err != dispatch.Fault("ASSIGNMENT_CHANGED") {
+		t.Fatal(err)
+	}
+	releaseKey := uuid.New()
+	for i := 0; i < 2; i++ {
+		if _, err = s.Release(ctx, admin, releaseKey, id, *assigned.AssignmentID, "offline"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{"SELECT count(*) FROM audit_logs WHERE action_type='ticket_released'", "SELECT count(*) FROM outbox_events WHERE routing_key='analytics.ticket.assigned'", "SELECT count(*) FROM outbox_events WHERE routing_key='analytics.dispatch.offer_resolved'"} {
+		var n int
+		if err = db.Raw(q).Scan(&n).Error; err != nil || n != 1 {
+			t.Fatal(q, n, err)
+		}
 	}
 }
