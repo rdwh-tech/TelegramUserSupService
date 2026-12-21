@@ -34,7 +34,7 @@ export function TicketScreen({ api, ticketId, onBack, checkSession }: TicketScre
           </Card>
           {failed && <Alert severity="error" action={<M3Button variant="outlined" color="inherit" size="small" onClick={() => retry()}>Повторить</M3Button>}>Не удалось обновить обращение</Alert>}
           <MessageHistory history={history} loading={loading || failed} onLoadOlder={loadOlder} api={api} checkSession={checkSession} />
-          {ticket.status === "closed" && <ClosedTicketActions api={api} ticket={ticket} ready={history.loaded && !failed && !loading} checkSession={checkSession} onRefresh={refreshTicket} onBack={onBack} />}
+          {ticket.status === "closed" && <ClosedTicketActions key={ticket.cycle} api={api} ticket={ticket} ready={history.loaded && !failed && !loading} checkSession={checkSession} onRefresh={refreshTicket} onBack={onBack} />}
           <MessageComposer key={ticket.id} api={api} ticket={ticket} ready={history.loaded && !failed && !loading} checkSession={checkSession} onSent={acceptSent} onRefresh={refreshTicket} onBack={onBack} />
         </>
       ) : failed ? <ErrorState title="Не удалось загрузить обращение" onRetry={() => retry()} /> : <LoadingState title="Загрузка обращения…" />}

@@ -1,4 +1,4 @@
-import type { Announcement, ClientMessage, ClientTicket, HomeResponse } from "./types";
+import type { Announcement, ClientMessage, ClientTicket, HomeResponse, RatingResponse } from "./types";
 
 // Contract S3 examples, with synthetic content for methods without an example.
 const ticket: ClientTicket = {
@@ -11,7 +11,7 @@ const message: ClientMessage = {
   ...welcome, id: "00000005-0000-4000-8000-000000000001", ticketId: ticket.id,
   seq: 1, sender: "operator", attachments: [], createdAt: "2026-12-19T10:00:20Z",
 };
-const closed: ClientTicket = { ...ticket, id: "00000004-0000-4000-8000-000000000002", ticketNumber: 1041, status: "closed", assigned: false, canRate: true, canReopen: true };
+let closed: ClientTicket = { ...ticket, id: "00000004-0000-4000-8000-000000000002", ticketNumber: 1041, status: "closed", assigned: false, canRate: true, canReopen: true };
 const home: HomeResponse = { companyName: "Тестовая поддержка", welcome, active: ticket, lastClosed: closed, pendingRatingId: closed.id };
 const newsCursor = "example+/=next";
 const news: Announcement[] = [
@@ -22,6 +22,10 @@ const news: Announcement[] = [
 // Only used when local examples were explicitly enabled in the dev server.
 const exampleScenario = import.meta.env.VITE_MINIAPP_EXAMPLE_SCENARIO;
 let active = exampleScenario === "empty" || exampleScenario === "no-ticket" ? null : ticket;
+const closedId = closed.id;
+let closedReopened = false;
+const closedMutations = new Map<string, { payload: string; result: RatingResponse | ClientTicket; status: number }>();
+const closedSnapshot = (): ClientTicket => ({ ...closed, canReopen: !active && closed.canReopen });
 const creations = new Map<string, ClientTicket>();
 const uploadedFiles = new Map<string, File>();
 const sentMessages = new Map<string, { message: ClientMessage; payload: string }>();
@@ -41,7 +45,7 @@ export const exampleFetch: typeof fetch = async (input, init) => {
   if (path === "/home") {
     return Response.json(exampleScenario === "empty"
       ? { ...home, active, lastClosed: null, pendingRatingId: null }
-      : { ...home, active });
+      : { ...home, active, lastClosed: closedReopened ? null : closedSnapshot(), pendingRatingId: !closedReopened && closed.canRate ? closed.id : null });
   }
   if (path === "/faq") return Response.json(exampleScenario === "empty" ? [] : [{ id: "00000007-0000-4000-8000-000000000001", question: "Как связаться с поддержкой?", answer: { text: "Откройте активное обращение или создайте новое.", entities: [] } }]);
   if (path === "/announcements") {
@@ -63,15 +67,15 @@ export const exampleFetch: typeof fetch = async (input, init) => {
   if (/^\/tickets\/[^/]+$/.test(path)) {
     const id = path.split("/")[2].toLowerCase();
     if (active?.id === id) return Response.json(active);
-    if (exampleScenario !== "empty" && closed.id === id) return Response.json(closed);
+    if (exampleScenario !== "empty" && !closedReopened && closed.id === id) return Response.json(closedSnapshot());
   }
   if (path.endsWith("/messages")) {
     const id = path.split("/")[2];
-    const snapshot = active?.id === id.toLowerCase() ? active : exampleScenario !== "empty" && closed.id === id.toLowerCase() ? closed : null;
+    const snapshot = active?.id === id.toLowerCase() ? active : exampleScenario !== "empty" && !closedReopened && closed.id === id.toLowerCase() ? closedSnapshot() : null;
     if (!snapshot) return Response.json({ error: { code: "NOT_FOUND", message: "Not found", details: null, request_id: new Headers(init?.headers).get("X-Request-Id") } }, { status: 404 });
     const records: ClientMessage[] = snapshot.id === ticket.id && exampleScenario === "chat-history"
         ? Array.from({ length: 35 }, (_, index) => ({ ...message, id: `00000005-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, seq: index * 2 + 1, sender: index % 2 ? "client" : "operator", text: `Сообщение ${index + 1}`, entities: [] }))
-        : snapshot.status === "new" ? [] : [{ ...message, ticketId: snapshot.id }];
+        : snapshot.status === "new" && snapshot.id !== closedId ? [] : [{ ...message, ticketId: snapshot.id }];
     records.push(...[...sentMessages.values()].map(sent => sent.message).filter(record => record.ticketId === snapshot.id));
     if (method === "GET") {
       const before = url.searchParams.has("before") ? Number(url.searchParams.get("before")) : null;
@@ -107,10 +111,36 @@ export const exampleFetch: typeof fetch = async (input, init) => {
     });
     const result: ClientMessage = { ...message, attachments, id: crypto.randomUUID(), ticketId: snapshot.id, sender: "client", seq: Math.max(0, ...records.map(record => record.seq), ...latestSent) + 1, text: data.text ?? "", entities: [], createdAt: new Date().toISOString() };
     sentMessages.set(key, { message: result, payload });
+    if (active?.id === snapshot.id && active.status === "waiting_client") active = { ...active, status: "in_progress" };
     return Response.json(result, { status: 201 });
   }
-  if (path.endsWith("/rating")) return Response.json({ score: JSON.parse(String(init?.body)).score, ratedAt: new Date().toISOString() }, { status: 201 });
-  if (path.endsWith("/reopen")) return Response.json({ ...ticket, id: path.split("/")[2], cycle: JSON.parse(String(init?.body)).cycle + 1, status: "new", assigned: false });
+  if (method === "POST" && (path.endsWith("/rating") || path.endsWith("/reopen"))) {
+    const id = path.split("/")[2].toLowerCase();
+    const headers = new Headers(init?.headers);
+    const key = headers.get("Idempotency-Key")!;
+    const data = JSON.parse(String(init?.body));
+    const payload = JSON.stringify([path, data.cycle, data.score]);
+    const reject = (code: string, status = 409) => Response.json({ error: { code, message: code, details: null, request_id: headers.get("X-Request-Id") } }, { status });
+    const previous = closedMutations.get(key);
+    if (previous) return previous.payload === payload ? Response.json(previous.result, { status: previous.status }) : reject("IDEMPOTENCY_MISMATCH");
+    const snapshot = active?.id === id ? active : !closedReopened && exampleScenario !== "empty" && closed.id === id ? closedSnapshot() : null;
+    if (!snapshot) return reject("NOT_FOUND", 404);
+    if (data.cycle !== snapshot.cycle) return reject("STALE_CYCLE");
+    if (path.endsWith("/rating")) {
+      if (!Number.isInteger(data.score) || data.score < 1 || data.score > 5) return reject("VALIDATION_ERROR", 422);
+      if (id === closedId && !closed.canRate) return reject("ALREADY_RATED");
+      if (snapshot.status !== "closed" || !snapshot.canRate) return reject("TICKET_CLOSED");
+      const result = { score: data.score, ratedAt: new Date().toISOString() };
+      closed = { ...closed, canRate: false };
+      closedMutations.set(key, { payload, result, status: 201 });
+      return Response.json(result, { status: 201 });
+    }
+    if (active || snapshot.status !== "closed" || !snapshot.canReopen) return reject("REOPEN_NOT_ALLOWED");
+    active = { ...snapshot, cycle: snapshot.cycle + 1, status: "new", level: "l1", assigned: false, canRate: false, canReopen: false };
+    closedReopened = true;
+    closedMutations.set(key, { payload, result: active, status: 200 });
+    return Response.json(active);
+  }
   if (path.endsWith("/file")) {
     const file = uploadedFiles.get(path.split("/")[2]);
     if (file) return new Response(await file.arrayBuffer(), { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}` } });

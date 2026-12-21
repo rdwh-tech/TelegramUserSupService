@@ -318,4 +318,44 @@ describe("Closed ticket actions", () => {
     expect(api.miniReopen.mock.calls[1][2].idempotencyKey).toBe(api.miniReopen.mock.calls[0][2].idempotencyKey);
     expect(api.miniSend).not.toHaveBeenCalled();
   });
+
+  it("preserves history and an unsent draft when reopening, requiring explicit draft confirmation", async () => {
+    const { api } = setupTicket();
+    const input = await screen.findByRole("textbox", { name: "Сообщение" });
+    fireEvent.change(input, { target: { value: "Старый черновик" } });
+    const previousMessage: ClientMessage = { id: "old", ticketId: ticket.id, seq: 1, sender: "operator", text: "Предыдущий диалог", attachments: [], entities: [], createdAt: ticket.createdAt };
+    api.miniMessages.mockResolvedValue({ ...page(closed), items: [previousMessage] });
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(screen.getByText(previousMessage.text)).toBeTruthy();
+    const reopened = { ...ticket, cycle: 2 };
+    api.miniReopen.mockImplementation(async () => {
+      api.miniTicket.mockResolvedValue(reopened);
+      api.miniMessages.mockResolvedValue(page(reopened));
+      return reopened;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Переоткрыть обращение" }));
+    const confirm = await screen.findByRole("button", { name: "Использовать черновик" });
+    expect(screen.getByText(previousMessage.text)).toBeTruthy();
+    expect((input as HTMLTextAreaElement).value).toBe("Старый черновик");
+    expect(api.miniSend).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    expect(api.miniSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Отправить" })).toBeTruthy();
+  });
+
+  it("reconciles a reopen conflict without resending the operation", async () => {
+    const { api } = setupTicket(closed);
+    api.miniReopen.mockImplementation(async () => {
+      const denied = { ...closed, canReopen: false };
+      api.miniTicket.mockResolvedValue(denied);
+      api.miniMessages.mockResolvedValue(page(denied));
+      throw new ApiError("REOPEN_NOT_ALLOWED", 409);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Переоткрыть обращение" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Переоткрыть обращение" })).toBeNull());
+    expect(api.miniReopen).toHaveBeenCalledOnce();
+    expect(api.miniHome).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Отправить оценку" })).toBeTruthy();
+  });
+
 });
