@@ -15,3 +15,11 @@ export function createTextOperation(ticketId: string, cycle: number, text: strin
   if (!isValidMessageText(text)) throw new Error("Invalid message text");
   return { idempotencyKey: crypto.randomUUID(), ticketId, cycle, text, state: "sending" };
 }
+
+export interface FileOperation extends TextOperation {
+  readonly files: readonly File[];
+}
+
+export function createFileOperation(ticketId: string, cycle: number, files: readonly File[], text: string): FileOperation {
+  throw new Error("Not implemented");
+}
