@@ -55,7 +55,28 @@ npm run typecheck
 npm run build
 ```
 
-Сборка находится в `dist/`. `npm run preview` позволяет локально проверить эту сборку. На сервере необходимо раздавать ресурсы под `/mini/` и возвращать `index.html` для прямых ссылок `/mini/<companyId>`.
+Сборка находится в `dist/`. `npm run preview` позволяет локально проверить эту сборку.
+
+## Развёртывание со стеком проекта
+
+Из корня репозитория запустите:
+
+```sh
+docker compose --env-file .env.example -p tuss-check up -d --build --wait proxy
+```
+
+Compose собирает Mini App в многоэтапном `miniapp/Dockerfile` и копирует `dist/` в образ прокси Nginx. Приложение доступно под `/mini/<companyId>` на том же порту, что веб-панель и API. Nginx возвращает `index.html` для прямых ссылок, включая `?ticket=<ticketId>`, и раздаёт файлы сборки из `/mini/assets/`. Для API действует лимит тела запроса 105 МиБ, достаточный для пяти вложений по 20 МиБ с учётом multipart.
+
+Для запуска именно в Telegram задайте боту `MINIAPP_BASE_URL` с публичным HTTPS-адресом стенда, например `https://support.example.com`. В Compose по умолчанию прокси доступен локально. Публичный HTTPS должен обеспечиваться инфраструктурой стенда. Переход из обычного браузера без Telegram покажет инструкцию по открытию приложения.
+
+Проверить конфигурацию и раздачу на запущенном локальном стеке можно из корня проекта:
+
+```sh
+python3 deploy/tests/test-miniapp-deploy.py
+python3 deploy/tests/test-miniapp-deploy.py --url http://127.0.0.1:8080
+```
+
+Для другого порта укажите его в `--url`.
 
 ## Структура
 
