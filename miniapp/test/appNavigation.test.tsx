@@ -6,12 +6,12 @@ import type { ClientTicket, HomeResponse } from "../src/api/types";
 
 const companyId = "a0b1c2d3-0123-4567-89ab-cdef01234567";
 const ticketId = "00000004-0000-4000-8000-000000000001";
-const { miniHome, miniFAQ, miniNews, miniCreate, miniTicket, miniMessages, miniSend } = vi.hoisted(() => ({ miniHome: vi.fn(), miniFAQ: vi.fn(), miniNews: vi.fn(), miniCreate: vi.fn(), miniTicket: vi.fn(), miniMessages: vi.fn(), miniSend: vi.fn() }));
+const { miniHome, miniFAQ, miniNews, miniCreate, miniTicket, miniMessages, miniSend, miniDownload } = vi.hoisted(() => ({ miniHome: vi.fn(), miniFAQ: vi.fn(), miniNews: vi.fn(), miniCreate: vi.fn(), miniTicket: vi.fn(), miniMessages: vi.fn(), miniSend: vi.fn(), miniDownload: vi.fn() }));
 vi.mock("../src/app/client", () => {
   const snapshot = { status: "ready" };
   return {
     examplesEnabled: false,
-    miniappApi: { miniHome, miniFAQ, miniNews, miniCreate, miniTicket, miniMessages, miniSend },
+    miniappApi: { miniHome, miniFAQ, miniNews, miniCreate, miniTicket, miniMessages, miniSend, miniDownload },
     session: { getSnapshot: () => snapshot, subscribe: () => () => {}, start: vi.fn(), getAccessToken: () => "test-token", clear: vi.fn() },
   };
 });

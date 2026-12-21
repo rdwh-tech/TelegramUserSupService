@@ -1,8 +1,11 @@
+import { validateFiles } from "../attachments/files";
+
 export interface TextOperation {
   readonly idempotencyKey: string;
   readonly ticketId: string;
   readonly cycle: number;
   readonly text: string;
+  readonly files?: readonly File[];
   readonly state: "sending" | "retry" | "rejected";
 }
 
@@ -21,5 +24,7 @@ export interface FileOperation extends TextOperation {
 }
 
 export function createFileOperation(ticketId: string, cycle: number, files: readonly File[], text: string): FileOperation {
-  throw new Error("Not implemented");
+  const error = validateFiles(files);
+  if (error || Array.from(text).length > 4000) throw new Error(error ?? "Invalid message text");
+  return { idempotencyKey: crypto.randomUUID(), ticketId, cycle, text, files: Object.freeze([...files]), state: "sending" };
 }

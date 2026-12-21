@@ -16,7 +16,7 @@ const home: HomeResponse = { companyName: "Компания", welcome: { text: "
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 function setupTicket(result: ClientTicket = ticket) {
-  const api = { miniSend: vi.fn<MiniappApi["miniSend"]>(), miniHome: vi.fn<MiniappApi["miniHome"]>(async () => home), miniTicket: vi.fn<MiniappApi["miniTicket"]>(async () => result), miniMessages: vi.fn<MiniappApi["miniMessages"]>(async () => ({ ticket: result, items: [], hasOlder: false, hasNewer: false })) };
+  const api = { miniDownload: vi.fn<MiniappApi["miniDownload"]>(), miniSend: vi.fn<MiniappApi["miniSend"]>(), miniHome: vi.fn<MiniappApi["miniHome"]>(async () => home), miniTicket: vi.fn<MiniappApi["miniTicket"]>(async () => result), miniMessages: vi.fn<MiniappApi["miniMessages"]>(async () => ({ ticket: result, items: [], hasOlder: false, hasNewer: false })) };
   const onBack = vi.fn();
   const checkSession = () => true;
   const view = render(<TicketScreen api={api} ticketId={ticket.id} onBack={onBack} checkSession={checkSession} />);
