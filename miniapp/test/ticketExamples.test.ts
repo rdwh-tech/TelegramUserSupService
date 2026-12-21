@@ -68,3 +68,22 @@ it("stores uploaded files in order, returns original bytes and rejects a differe
   expect(await (await api.miniDownload(sent.attachments[0].id)).blob.text()).toBe("first");
   await expect(api.miniSend(active.id, { ...payload, files: [new File(["other"], "first.txt"), payload.files[1]] }, options)).rejects.toMatchObject({ code: "IDEMPOTENCY_MISMATCH" });
 });
+
+it("rates once per ticket and reopens the same history with a new cycle", async () => {
+  vi.stubEnv("VITE_MINIAPP_EXAMPLE_SCENARIO", "no-ticket");
+  const { exampleFetch } = await import("../src/api/examples");
+  const api = createMiniappApi(createTransport({ getAccessToken: () => "example", getSignal: () => new AbortController().signal, clear: () => {} }, exampleFetch));
+  const closed = await api.miniTicket(closedId);
+  const before = await api.miniMessages(closedId);
+  const ratingKey = { idempotencyKey: crypto.randomUUID() };
+  const rating = await api.miniRate(closedId, closed.cycle, 5, ratingKey);
+  expect(await api.miniRate(closedId, closed.cycle, 5, ratingKey)).toEqual(rating);
+  expect((await api.miniHome()).pendingRatingId).toBeNull();
+  await expect(api.miniRate(closedId, closed.cycle, 1, { idempotencyKey: crypto.randomUUID() })).rejects.toMatchObject({ code: "ALREADY_RATED" });
+  const reopenKey = { idempotencyKey: crypto.randomUUID() };
+  const reopened = await api.miniReopen(closedId, closed.cycle, reopenKey);
+  expect(reopened).toMatchObject({ id: closedId, cycle: closed.cycle + 1, status: "new", level: "l1", assigned: false, canRate: false, canReopen: false });
+  expect(await api.miniReopen(closedId, closed.cycle, reopenKey)).toEqual(reopened);
+  expect((await api.miniHome()).active).toEqual(reopened);
+  expect((await api.miniMessages(closedId)).items).toEqual(before.items);
+});

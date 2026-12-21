@@ -16,7 +16,7 @@ const home: HomeResponse = { companyName: "Компания", welcome: { text: "
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 function setupTicket(result: ClientTicket = ticket) {
-  const api = { miniDownload: vi.fn<MiniappApi["miniDownload"]>(), miniSend: vi.fn<MiniappApi["miniSend"]>(), miniHome: vi.fn<MiniappApi["miniHome"]>(async () => home), miniTicket: vi.fn<MiniappApi["miniTicket"]>(async () => result), miniMessages: vi.fn<MiniappApi["miniMessages"]>(async () => ({ ticket: result, items: [], hasOlder: false, hasNewer: false })) };
+  const api = { miniRate: vi.fn<MiniappApi["miniRate"]>(), miniReopen: vi.fn<MiniappApi["miniReopen"]>(), miniDownload: vi.fn<MiniappApi["miniDownload"]>(), miniSend: vi.fn<MiniappApi["miniSend"]>(), miniHome: vi.fn<MiniappApi["miniHome"]>(async () => home), miniTicket: vi.fn<MiniappApi["miniTicket"]>(async () => result), miniMessages: vi.fn<MiniappApi["miniMessages"]>(async () => ({ ticket: result, items: [], hasOlder: false, hasNewer: false })) };
   const onBack = vi.fn();
   const checkSession = () => true;
   const view = render(<TicketScreen api={api} ticketId={ticket.id} onBack={onBack} checkSession={checkSession} />);
@@ -260,5 +260,62 @@ describe("Ticket creation", () => {
     await waitFor(() => expect(onOpenTicket).toHaveBeenCalledWith(ticket.id));
     expect(api.miniCreate).toHaveBeenCalledOnce();
     expect(api.miniHome).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Closed ticket actions", () => {
+  const closed = { ...ticket, status: "closed" as const, canRate: true, canReopen: true };
+  const page = (snapshot: ClientTicket) => ({ ticket: snapshot, items: [], hasOlder: false, hasNewer: false });
+
+  it("rates once with the current cycle and refreshes the flags", async () => {
+    const { api } = setupTicket(closed);
+    const rated = { ...closed, canRate: false };
+    api.miniRate.mockImplementation(async () => {
+      api.miniTicket.mockResolvedValue(rated);
+      api.miniMessages.mockResolvedValue(page(rated));
+      return { score: 5, ratedAt: ticket.createdAt };
+    });
+    const score = await screen.findByRole("button", { name: "5" });
+    fireEvent.click(score);
+    expect(api.miniRate).not.toHaveBeenCalled();
+    const rate = screen.getByRole("button", { name: "Отправить оценку" });
+    fireEvent.click(rate);
+    fireEvent.click(rate);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Отправить оценку" })).toBeNull());
+    expect(api.miniRate).toHaveBeenCalledExactlyOnceWith(ticket.id, 1, 5, expect.objectContaining({ idempotencyKey: expect.any(String) }));
+    expect(api.miniHome).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Переоткрыть обращение" })).toBeTruthy();
+  });
+
+  it("refreshes the flags if the rating was already submitted in the bot", async () => {
+    const { api } = setupTicket(closed);
+    api.miniRate.mockImplementation(async () => {
+      const rated = { ...closed, canRate: false };
+      api.miniTicket.mockResolvedValue(rated);
+      api.miniMessages.mockResolvedValue(page(rated));
+      throw new ApiError("ALREADY_RATED", 409);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Отправить оценку" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Отправить оценку" })).toBeNull());
+    expect(api.miniHome).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries reopen with the original operation and restores the composer in the new cycle", async () => {
+    const { api } = setupTicket(closed);
+    const reopened = { ...ticket, cycle: 2 };
+    api.miniReopen.mockRejectedValueOnce(new ApiError("NETWORK_ERROR")).mockImplementationOnce(async () => {
+      api.miniTicket.mockResolvedValue(reopened);
+      api.miniMessages.mockResolvedValue(page(reopened));
+      return reopened;
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Переоткрыть обращение" }));
+    const retry = await screen.findByRole("button", { name: "Повторить действие" });
+    expect(api.miniReopen).toHaveBeenCalledOnce();
+    fireEvent.click(retry);
+    expect(await screen.findByRole("textbox", { name: "Сообщение" })).toBeTruthy();
+    expect(api.miniReopen.mock.calls[0].slice(0, 2)).toEqual([ticket.id, 1]);
+    expect(api.miniReopen.mock.calls[1][2].idempotencyKey).toBe(api.miniReopen.mock.calls[0][2].idempotencyKey);
+    expect(api.miniSend).not.toHaveBeenCalled();
   });
 });
