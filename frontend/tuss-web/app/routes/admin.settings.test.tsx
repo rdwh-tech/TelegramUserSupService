@@ -148,7 +148,7 @@ describe("AdminSettingsRoute Component [TUSS-FE-25..29]", () => {
 
     expect(screen.getByTestId("replace-bot-modal")).toBeInTheDocument();
     expect(
-      screen.getByText(/Внимание: замена токена бота приведет к принудительному сбросу всех активных сессий/i)
+      screen.getByText(/Сессии Mini App завершатся/i)
     ).toBeInTheDocument();
 
     const replaceSpy = vi.spyOn(companyApi, "updateBotConfig").mockResolvedValue({
@@ -160,10 +160,14 @@ describe("AdminSettingsRoute Component [TUSS-FE-25..29]", () => {
     fireEvent.change(newTokenInput, { target: { value: "987654321:NEWTOKENABC" } });
 
     const confirmBtn = screen.getByTestId("confirm-replace-bot-btn");
+    replaceSpy.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: "BOT_BUSY" } } } });
     fireEvent.click(confirmBtn);
+    expect(await screen.findByTestId("replace-error-alert")).toHaveTextContent("Закройте открытые обращения");
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(screen.queryByTestId("replace-bot-modal")).not.toBeInTheDocument());
 
     await waitFor(() => {
-      expect(replaceSpy).toHaveBeenCalledWith({ botToken: "987654321:NEWTOKENABC" });
+      expect(replaceSpy).toHaveBeenCalledWith({ botToken: "987654321:NEWTOKENABC", replaceBot: true });
     });
   });
 

@@ -34,6 +34,7 @@ export interface BotConfig {
 }
 
 export interface UpdateBotConfigPayload {
+  replaceBot?: boolean;
   format?: Format;
   botToken?: string;
   welcomeMessage?: string;

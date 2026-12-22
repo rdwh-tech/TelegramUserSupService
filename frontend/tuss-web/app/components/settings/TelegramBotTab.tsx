@@ -72,16 +72,25 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
   });
 
   const replaceBotMutation = useMutation({
-    mutationFn: (newToken: string) => companyApi.updateBotConfig({ botToken: newToken }),
+    mutationFn: (newToken: string) => companyApi.updateBotConfig({ botToken: newToken, replaceBot: true }),
     onSuccess: () => {
       setIsReplaceModalOpen(false);
       setReplaceTokenInput("");
       setReplaceError(null);
       refetch();
-      onSuccessToast("Telegram-бот успешно заменен, новые сессии активированы");
+      onSuccessToast("Настройки бота сохранены. Подключение обновится в течение нескольких секунд.");
     },
     onError: (err: any) => {
-      setReplaceError(err?.response?.data?.message || "Не удалось подключить Telegram-бота. Проверьте токен");
+      const code = err?.response?.data?.error?.code;
+      if (code === "BOT_BUSY") {
+        setReplaceError("Закройте открытые обращения и дождитесь завершения рассылок.");
+      } else if (code === "BOT_REPLACEMENT_DEFERRED") {
+        setReplaceError("Конфигурация изменилась или сервер не поддерживает замену. Обновите страницу.");
+      } else if (err?.response?.status === 422) {
+        setReplaceError("Токен не прошёл проверку. Скопируйте его из @BotFather.");
+      } else {
+        setReplaceError("Не удалось заменить бота. Проверьте соединение и повторите попытку.");
+      }
     },
   });
 
@@ -415,8 +424,8 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
                 color="error.main"
                 sx={{ fontWeight: 600, display: "block", lineHeight: 1.4 }}
               >
-                Внимание: замена токена бота приведет к принудительному сбросу всех активных сессий клиентов и
-                остановке текущих диалогов.
+                Сессии Mini App завершатся. Для подключения другого бота закройте обращения и дождитесь
+                окончания рассылок. История сохранится. Клиентам нужно будет нажать /start у нового бота.
               </Typography>
             </Box>
 
