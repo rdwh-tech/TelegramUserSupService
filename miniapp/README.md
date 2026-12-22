@@ -70,3 +70,11 @@ npm run build
 - `src/features/tickets/` — открытие обращения, обновление его статуса и подтверждение создания.
 - `src/ui/` — общие элементы, состояния экранов и безопасный `RichText` с сущностями UTF-16.
 - `test/` — проверка поведения оболочки, сессии и API без сервера и Telegram.
+
+## Docker Compose
+
+Из корня проекта запустите `docker compose up -d --build --wait proxy`.
+Контейнер proxy собирает Mini App и раздаёт файлы по пути `/mini/`.
+Для проверки маршрутов запустите `bash deploy/tests/test-miniapp-routing.sh`.
+Если порт отличается от 8080, передайте скрипту переменную `PUBLIC_PORT`.
+Для запуска из Telegram задайте боту публичный HTTPS-адрес в `MINIAPP_BASE_URL`.
