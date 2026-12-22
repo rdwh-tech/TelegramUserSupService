@@ -1,19 +1,20 @@
 """Post-MVP dispatch acceptance; use disposable Compose stack, no real Telegram."""
 import asyncio
 from contextlib import AsyncExitStack
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import aio_pika
 import httpx
-from redis.asyncio import Redis
-
-from bot import texts
 from bot.config import get_settings
 from bot.services.api_client import build_api_client
 from bot.services.mq_consumer import EventConsumer, declare_topology
 from bot.services.mq_events import parse_event
 from bot.services.mq_handler import BotEventHandler
+from redis.asyncio import Redis
+
+from bot import texts
 
 
 class TelegramRecorder:
@@ -105,6 +106,8 @@ async def flow():
             await invite(admin, agent, role)
             await availability(agent, "off_shift")
 
+        # Configure the same test bot used by the local getMe/getFile fixture.
+        await request(admin, "PUT", "company/bot", json={"botToken": "123456:dispatch_fixture_only"})
         settings_data = await request(admin, "GET", "company/dispatch")
         assert settings_data["offerSeconds"] == 45 and settings_data["skipLimit"] == 2
         await request(admin, "PUT", "company/dispatch", json={"mode": "auto", "version": settings_data["version"]})
@@ -175,7 +178,10 @@ async def flow():
         await wait_until(duplicate_seen)
         assert telegram.messages.count((chat_id, texts.OPERATOR_CONNECTED)) == 1
         history = await request(first, "GET", f"tickets/{ticket_id}/messages")
-        assert len([m for m in history if m["id"] == sent["message_id"]]) == 1
+        [document] = [m for m in history if m["id"] == sent["message_id"]]
+        [attachment] = document["attachments"]
+        download = await first.get("http://proxy:8080" + attachment["fileUrl"])
+        assert download.raise_for_status().content == b"%PDF-1.7" + b"0" * 92
 
         async def release():
             details = await request(admin, "GET", f"tickets/{ticket_id}")
@@ -208,9 +214,41 @@ async def flow():
         await decision(senior, await offer(senior, ticket_id), "accept")
         await expect("ticket.taken", texts.OPERATOR_CONNECTED, 6)
         assert telegram.messages.count((chat_id, texts.OPERATOR_CONNECTED)) == 5
+        # Wait for the independent SLA consumer before comparing its projection.
+        report_url = "http://proxy:8080/analytics/v1/dispatch"
+        now = datetime.now(UTC)
+        period = {"from": (now - timedelta(hours=1)).isoformat(), "to": now.isoformat()}
+        assert (await first.get(report_url, params=period)).status_code == 403
+
+        async def projected():
+            report = await request(admin, "GET", report_url, params=period)
+            total = report["total"]
+            return total if total["accepted"] >= 5 else None
+
+        total = await wait_until(projected, timeout=30)
+        assert (total["accepted"], total["skipped"], total["expired"]) == (5, 1, 1), total
+        l2 = await request(admin, "GET", report_url, params={**period, "level": "l2"})
+        assert l2["total"]["accepted"] == 3, l2
+
+        # A third consecutive skip is rejected but the reservation remains usable.
+        for index in range(3):
+            uid = 23450 + index
+            await api.register_client(uid, uid, f"client{uid}", "Limit Test")
+            new = await api.create_ticket(uid, uid, f"client{uid}", "Limit Test")
+            current = await offer(first, new["ticket_id"])
+            if index < 2:
+                await decision(first, current, "skip")
+                continue
+            rejected = await first.post(f"operator/offers/{current['id']}/skip",
+                                        headers={"Idempotency-Key": str(uuid4())})
+            assert rejected.status_code == 409 and rejected.json()["error"]["code"] == "SKIP_LIMIT_REACHED"
+            await decision(first, current, "accept")
+            desk = await request(first, "GET", "operator/dispatch")
+            assert desk["presence"]["skipsUsed"] == 0
+
         dlq = await channel.declare_queue(f"{queue.name}.dlq", passive=True)
         assert dlq.declaration_result.message_count == 0
-        print("Dispatch flow passed: reserve, skip, expiry, document, L1/L2 release, replay and DLQ")
+        print("Dispatch flow passed: reserve, skip, expiry, document, L1/L2 release, replay, SLA, skip limit and DLQ")
         for task in (receiver, worker):
             task.cancel()
         await asyncio.gather(receiver, worker, return_exceptions=True)
