@@ -363,6 +363,7 @@ export const FAQSettingsTab: React.FC<FAQSettingsTabProps> = ({ onSuccessToast }
               />
 
               <FormatTools
+                legacyPlain={editingItem?.format === "md1" ? undefined : editingItem?.source ?? editingItem?.answer}
                 input={input}
                 value={answerInput}
                 change={setAnswerInput}

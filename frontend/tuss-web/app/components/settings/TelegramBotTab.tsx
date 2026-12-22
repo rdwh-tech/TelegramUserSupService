@@ -306,6 +306,7 @@ export const TelegramBotTab: React.FC<TelegramBotTabProps> = ({ onSuccessToast }
         <form onSubmit={handleSaveWelcome}>
           <Stack spacing={2}>
             <FormatTools
+              legacyPlain={botConfig?.format === "md1" ? undefined : botConfig?.source ?? botConfig?.welcomeMessage}
               input={input}
               value={welcomeMessage}
               change={setWelcomeMessage}
