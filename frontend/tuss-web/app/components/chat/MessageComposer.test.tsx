@@ -7,6 +7,21 @@ import { renderWithProviders } from "~/../test/test-utils";
 import { MessageComposer } from "./MessageComposer";
 
 describe("MessageComposer Component [TUSS-FE-12, TUSS-FE-13]", () => {
+  it("preserves pasted Markdown across repeated format switches and sends md1", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    renderWithProviders(<MessageComposer onSendMessage={send} />);
+    const input = screen.getByTestId("message-input-textarea");
+    const source = "👋 **Привет** [сайт](https://example.org)";
+    fireEvent.change(input, { target: { value: source } });
+    const toggle = screen.getByRole("button", { name: "Markdown" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(input).toHaveValue(source);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledWith(source, [], "md1"));
+  });
+
   it("renders textarea and disabled send button when empty", () => {
     renderWithProviders(<MessageComposer onSendMessage={vi.fn()} />);
 

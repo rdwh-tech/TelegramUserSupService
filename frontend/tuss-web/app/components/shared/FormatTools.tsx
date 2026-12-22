@@ -7,6 +7,7 @@ type Target = "message" | "welcome" | "faq" | "broadcast";
 interface Props {
   input: RefObject<HTMLTextAreaElement | null>;
   value: string;
+  legacyPlain?: string;
   change: (source: string) => void;
   format: Format;
   setFormat?: (format: Format) => void;
@@ -55,7 +56,7 @@ export function usePreview(source: string, target: Target, enabled: boolean) {
   return result?.source === source ? result : undefined;
 }
 
-export function FormatTools({ input, value, change, format, setFormat, target, template }: Props) {
+export function FormatTools({ input, value, legacyPlain, change, format, setFormat, target, template }: Props) {
   const [open, setOpen] = useState(false);
   const md = format === "md1";
   const source = template ? value.replace(/\{\{(\w+)\}\}/g, (token, key) => samples[key] ?? token) : value;
@@ -91,7 +92,7 @@ export function FormatTools({ input, value, change, format, setFormat, target, t
             variant={md ? "contained" : "outlined"}
             aria-pressed={md}
             onClick={() => {
-              if (!md) change(escapeText(value));
+              if (!md && value === legacyPlain) change(escapeText(value));
               setFormat(md ? "plain" : "md1");
             }}
           >

@@ -1,7 +1,7 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, fireEvent, render, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiClient } from "~/api/client";
-import { escapeText, unresolved, usePreview } from "./FormatTools";
+import { FormatTools, escapeText, unresolved, usePreview } from "./FormatTools";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -75,4 +75,22 @@ it("does not preview blank or disabled input and recovers after failure", async 
 it("distinguishes escaped braces from unresolved variables", () => {
   expect(unresolved(escapeText("{{first_name}} **test**"))).toBe(false);
   expect(unresolved("\\\\{{first_name}}")).toBe(true);
+});
+
+it("escapes unchanged plain FAQ answers when enabling Markdown", () => {
+  const change = vi.fn();
+  const value = "**literal**";
+  const { getByRole } = render(
+    <FormatTools
+      input={{ current: null }}
+      value={value}
+      legacyPlain={value}
+      change={change}
+      format="plain"
+      setFormat={vi.fn()}
+      target="faq"
+    />,
+  );
+  fireEvent.click(getByRole("button", { name: "Markdown" }));
+  expect(change).toHaveBeenCalledWith(escapeText(value));
 });
