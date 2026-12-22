@@ -119,7 +119,7 @@ services:
       retries: 15
 
   proxy:
-    image: nginx:1.27.3-alpine
+    build: ./miniapp
     restart: unless-stopped
     ports:
       - "127.0.0.1:${PUBLIC_PORT:-8080}:8080"
