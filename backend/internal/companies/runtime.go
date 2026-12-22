@@ -22,12 +22,13 @@ type BindingRepository interface {
 // BotRuntime grants short-lived API credentials only to workers with access
 // to the private socket. Legacy service tokens keep their normal DB lifecycle.
 type BotRuntime struct {
-	repo     BindingRepository
-	settings *SettingsService
-	mu       sync.RWMutex
-	expires  time.Time
-	keys     map[uuid.UUID]string
-	owners   map[string]uuid.UUID
+	repo         BindingRepository
+	settings     *SettingsService
+	mu           sync.RWMutex
+	expires      time.Time
+	fingerprints map[uuid.UUID]string
+	keys         map[uuid.UUID]string
+	owners       map[string]uuid.UUID
 }
 
 func NewBotRuntime(repo BindingRepository, settings *SettingsService) *BotRuntime {
@@ -51,6 +52,7 @@ func (r *BotRuntime) Bindings(ctx context.Context) ([]Binding, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.settings.now()
+	fingerprints := make(map[uuid.UUID]string)
 	keys := make(map[uuid.UUID]string)
 	owners := make(map[string]uuid.UUID)
 	seen := make(map[string]bool)
@@ -68,13 +70,15 @@ func (r *BotRuntime) Bindings(ctx context.Context) ([]Binding, error) {
 		}
 		seen[botID] = true
 		key := r.keys[row.CompanyID]
-		if key == "" || !now.Before(r.expires) {
+		fingerprints[row.CompanyID] = row.TokenHash
+		if r.fingerprints[row.CompanyID] != row.TokenHash || key == "" || !now.Before(r.expires) {
 			key = rand.Text() + rand.Text()
 		}
 		keys[row.CompanyID] = key
 		owners[key] = row.CompanyID
 		result = append(result, Binding{CompanyID: row.CompanyID, Token: token, ServiceToken: key})
 	}
+	r.fingerprints = fingerprints
 	r.keys, r.owners, r.expires = keys, owners, now.Add(30*time.Second)
 	return result, nil
 }

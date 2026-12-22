@@ -156,7 +156,7 @@ func (r *PostgresRepository) AuditSettings(ctx context.Context, companyID, userI
 // ConnectedBots is used only by the local worker supervisor, before a tenant is selected.
 func (r *PostgresRepository) ConnectedBots(ctx context.Context) ([]BotSettings, error) {
 	var rows []BotSettings
-	err := r.db.WithContext(ctx).Raw(`SELECT b.company_id, b.bot_token_ciphertext AS token_ciphertext
+	err := r.db.WithContext(ctx).Raw(`SELECT b.company_id, b.bot_token_hash AS token_hash, b.bot_token_ciphertext AS token_ciphertext
  FROM bot_configs b JOIN companies c ON c.id=b.company_id
  WHERE c.is_active AND b.is_connected AND b.bot_token_ciphertext IS NOT NULL
  ORDER BY b.created_at, b.id`).Scan(&rows).Error
@@ -164,4 +164,27 @@ func (r *PostgresRepository) ConnectedBots(ctx context.Context) ([]BotSettings, 
 		return nil, r.fail(ctx, "list connected bots", err)
 	}
 	return rows, nil
+}
+
+// Called with the company bot config locked, in the same transaction as the new binding.
+func (r *PostgresRepository) PrepareBotReplacement(ctx context.Context, id uuid.UUID, differentBot bool) error {
+	db := r.db.WithContext(ctx)
+	if differentBot {
+		var busy bool
+		if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM tickets WHERE company_id=? AND status <> 'closed')
+   OR EXISTS (SELECT 1 FROM broadcast_campaigns WHERE company_id=? AND status='in_progress')`, id, id).Scan(&busy).Error; err != nil {
+			return r.fail(ctx, "check active bot work", err)
+		}
+		if busy {
+			return ErrBotBusy
+		}
+		// Keep history, but exclude previous chats from broadcasts until /start on the new bot.
+		if err := db.Exec("UPDATE clients SET telegram_chat_id=0 WHERE company_id=? AND telegram_chat_id<>0", id).Error; err != nil {
+			return r.fail(ctx, "disconnect old chats", err)
+		}
+	}
+	if err := db.Exec("UPDATE miniapp_sessions SET revoked_at=now() WHERE company_id=? AND revoked_at IS NULL", id).Error; err != nil {
+		return r.fail(ctx, "revoke mini app sessions", err)
+	}
+	return nil
 }

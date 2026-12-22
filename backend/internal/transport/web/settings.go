@@ -70,6 +70,7 @@ func (h *Handler) getBotSettings(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) updateBotSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Format         string  `json:"format"`
+		ReplaceBot     bool    `json:"replaceBot"`
 		BotToken       *string `json:"botToken"`
 		WelcomeMessage *string `json:"welcomeMessage"`
 	}
@@ -77,7 +78,7 @@ func (h *Handler) updateBotSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	result, err := h.settings.UpdateBotSettings(r.Context(), principal(r), companies.BotSettingsPatch{Format: in.Format, Token: in.BotToken, WelcomeMessage: in.WelcomeMessage})
+	result, err := h.settings.UpdateBotSettings(r.Context(), principal(r), companies.BotSettingsPatch{ReplaceBot: in.ReplaceBot, Format: in.Format, Token: in.BotToken, WelcomeMessage: in.WelcomeMessage})
 	if err != nil {
 		writeError(w, r, err)
 		return

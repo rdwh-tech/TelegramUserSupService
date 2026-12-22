@@ -13,14 +13,16 @@ import (
 )
 
 type settingsRepoStub struct {
-	company   Company
-	config    BotSettings
-	faqs      map[uuid.UUID]FAQ
-	days      []Schedule
-	policy    SLA
-	snapshots int
-	events    []string
-	eventErr  error
+	company        Company
+	config         BotSettings
+	faqs           map[uuid.UUID]FAQ
+	days           []Schedule
+	policy         SLA
+	snapshots      int
+	events         []string
+	eventErr       error
+	replacementErr error
+	detached       bool
 }
 
 func (r *settingsRepoStub) WithinCompany(_ context.Context, id uuid.UUID, fn func(SettingsRepository) error) error {
@@ -243,3 +245,41 @@ func TestSettingsServiceFAQAndBotReads(t *testing.T) {
 }
 
 func ptr(value string) *string { return &value }
+
+func (r *settingsRepoStub) PrepareBotReplacement(_ context.Context, _ uuid.UUID, different bool) error {
+	r.detached = different
+	return r.replacementErr
+}
+
+func TestConfirmedBotReplacement(t *testing.T) {
+	s, repo, v, admin := settingsFixture(t)
+	ctx := context.Background()
+	set := func(token string) error {
+		_, err := s.UpdateBotSettings(ctx, admin, BotSettingsPatch{Token: &token, ReplaceBot: true})
+		return err
+	}
+	const first = "123456789:ABCDEFGHIJKLMNOPQRSTUV"
+	const second = "987654321:ABCDEFGHIJKLMNOPQRSTUV"
+	if err := set(first); err != nil {
+		t.Fatal(err)
+	}
+	v.err = ErrTokenInvalid
+	if err := set(second); !errors.Is(err, ErrTokenInvalid) {
+		t.Fatal(err)
+	}
+	v.err = nil
+	repo.replacementErr = ErrBotBusy
+	if err := set(second); !errors.Is(err, ErrBotBusy) {
+		t.Fatal(err)
+	}
+	if token, err := s.BotToken(ctx, repo.company.ID); err != nil || token != first {
+		t.Fatal("failed replacement lost old binding")
+	}
+	repo.replacementErr = nil
+	if err := set(second); err != nil || !repo.detached {
+		t.Fatal("new bot should detach old chats", err)
+	}
+	if err := set(second + "x"); err != nil || repo.detached {
+		t.Fatal("rotation must preserve chats", err)
+	}
+}

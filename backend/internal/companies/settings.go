@@ -24,6 +24,7 @@ var (
 	ErrSettingsValidation     = errors.New("invalid company settings")
 	ErrSettingsNotFound       = errors.New("company setting not found")
 	ErrTokenInvalid           = errors.New("invalid Telegram bot token")
+	ErrBotBusy                = errors.New("bot has active work")
 	ErrBotReplacementDeferred = errors.New("bot replacement is deferred")
 )
 
@@ -65,6 +66,7 @@ type FAQPatch struct {
 }
 
 type BotSettingsPatch struct {
+	ReplaceBot     bool
 	Format         string
 	Token          *string
 	WelcomeMessage *string
@@ -91,6 +93,7 @@ type SettingsRepository interface {
 	WithinCompany(context.Context, uuid.UUID, func(SettingsRepository) error) error
 	Company(context.Context, uuid.UUID) (Company, error)
 	BotSettings(context.Context, uuid.UUID, bool) (BotSettings, error)
+	PrepareBotReplacement(context.Context, uuid.UUID, bool) error
 	SaveBotSettings(context.Context, BotSettings) error
 	ListFAQs(context.Context, uuid.UUID, bool) ([]FAQ, error)
 	FAQ(context.Context, uuid.UUID, uuid.UUID) (FAQ, error)
@@ -176,7 +179,7 @@ func (s *SettingsService) UpdateBotSettings(ctx context.Context, p auth.Principa
 		}
 	}
 	var encrypted []byte
-	var tokenHash, username string
+	var tokenHash, username, previousHash string
 	if patch.Token != nil {
 		if !validBotToken(*patch.Token) {
 			return BotSettings{}, ErrSettingsValidation
@@ -186,7 +189,8 @@ func (s *SettingsService) UpdateBotSettings(ctx context.Context, p auth.Principa
 		if readErr != nil {
 			return BotSettings{}, readErr
 		}
-		if current.TokenHash != "" && current.TokenHash != tokenHash {
+		previousHash = current.TokenHash
+		if previousHash != "" && previousHash != tokenHash && !patch.ReplaceBot {
 			return BotSettings{}, ErrBotReplacementDeferred
 		}
 		username, err = s.verifier.Verify(ctx, *patch.Token)
@@ -207,8 +211,19 @@ func (s *SettingsService) UpdateBotSettings(ctx context.Context, p auth.Principa
 		changed := make([]string, 0, 1)
 		tokenChanged := patch.Token != nil && (tokenHash != current.TokenHash || len(current.TokenCiphertext) == 0)
 		if tokenChanged {
-			if current.TokenHash != "" && tokenHash != current.TokenHash {
+			if current.TokenHash != previousHash {
 				return ErrBotReplacementDeferred
+			}
+			if previousHash != "" && tokenHash != previousHash {
+				previous, err := s.decrypt(current.TokenCiphertext)
+				if err != nil {
+					return fmt.Errorf("read previous bot identity: %w", err)
+				}
+				oldID, _, _ := strings.Cut(previous, ":")
+				newID, _, _ := strings.Cut(*patch.Token, ":")
+				if err := repo.PrepareBotReplacement(ctx, id, oldID != newID); err != nil {
+					return err
+				}
 			}
 			current.TokenHash, current.TokenCiphertext, current.Username, current.IsConnected = tokenHash, encrypted, &username, true
 		}

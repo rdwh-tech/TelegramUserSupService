@@ -138,6 +138,29 @@ func TestSettingsRepositoryTenantIsolationAndOutbox(t *testing.T) {
 	if err != nil || len(bindings) != 1 || bindings[0].CompanyID != companyID || bindings[0].Token != token || runtime.Lookup(bindings[0].ServiceToken) != companyID {
 		t.Fatal("runtime did not pick up a new admin binding")
 	}
+	clientID := uuid.New()
+	if err := db.Exec("INSERT INTO clients(id,company_id,telegram_user_id,telegram_chat_id) VALUES (?,?,42,42),(?,?,42,42)", clientID, companyID, uuid.New(), otherID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO miniapp_sessions(token_hash,company_id,client_id,init_hash,bot_token_hash,created_at,expires_at)
+ SELECT ?,company_id,?,?,bot_token_hash,now(),now()+interval '1 hour' FROM bot_configs WHERE company_id=?`, make([]byte, 32), clientID, make([]byte, 32), companyID).Error; err != nil {
+		t.Fatal(err)
+	}
+	replacement := "987654321:ABCDEFGHIJKLMNOPQRSTUV"
+	if _, err := service.UpdateBotSettings(context.Background(), admin, BotSettingsPatch{Token: &replacement, ReplaceBot: true}); err != nil {
+		t.Fatal(err)
+	}
+	var safe bool
+	if err := db.Raw(`SELECT (SELECT revoked_at IS NOT NULL FROM miniapp_sessions WHERE company_id=?)
+ AND (SELECT telegram_chat_id=0 FROM clients WHERE company_id=?)
+ AND (SELECT telegram_chat_id=42 FROM clients WHERE company_id=?)`, companyID, companyID, otherID).Scan(&safe).Error; err != nil || !safe {
+		t.Fatal("replacement isolation failed", err)
+	}
+	previousKey := bindings[0].ServiceToken
+	bindings, err = runtime.Bindings(context.Background())
+	if err != nil || len(bindings) != 1 || bindings[0].Token != replacement || runtime.Lookup(previousKey) != uuid.Nil {
+		t.Fatal("replacement did not rotate worker credentials", err)
+	}
 	if err := db.Exec("UPDATE companies SET is_active=false WHERE id=?", companyID).Error; err != nil {
 		t.Fatal(err)
 	}

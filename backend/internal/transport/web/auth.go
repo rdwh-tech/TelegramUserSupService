@@ -382,6 +382,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, code, message = 422, "IDEMPOTENCY_MISMATCH", "Request key reused"
 	case errors.Is(err, companies.ErrSettingsNotFound):
 		status, code, message = 404, "NOT_FOUND", "Resource not found"
+	case errors.Is(err, companies.ErrBotBusy):
+		status, code, message = 409, "BOT_BUSY", "Close active tickets and wait for broadcasts to finish"
 	case errors.Is(err, companies.ErrBotReplacementDeferred):
 		status, code, message = 409, "BOT_REPLACEMENT_DEFERRED", "Bot replacement is not available"
 	case errors.Is(err, auth.ErrLoginExists):
