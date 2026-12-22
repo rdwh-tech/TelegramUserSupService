@@ -21,6 +21,7 @@ interface MessageComposerProps {
 
 export function MessageComposer({ api, ticket, ready, checkSession, onSent, onRefresh, onBack }: MessageComposerProps) {
   const [text, setText] = useState("");
+  const [draftCycle, setDraftCycle] = useState(ticket.cycle);
   const [operation, setOperation] = useState<TextOperation | null>(null);
   const [files, setFiles] = useState<readonly File[]>([]);
   const [fileError, setFileError] = useState("");
@@ -39,7 +40,7 @@ export function MessageComposer({ api, ticket, ready, checkSession, onSent, onRe
 
   const closed = ticket.status === "closed";
   const busy = operation?.state === "sending";
-  const stale = operation !== null && operation.cycle !== ticket.cycle;
+  const stale = (operation !== null && operation.cycle !== ticket.cycle) || ((text.length > 0 || files.length > 0) && draftCycle !== ticket.cycle);
   const retry = operation?.state === "retry" && !stale;
   const rejected = operation?.state === "rejected";
   const locked = busy || retry || stale;
@@ -50,6 +51,7 @@ export function MessageComposer({ api, ticket, ready, checkSession, onSent, onRe
     const error = next.length ? validateFiles(next) : null;
     setFileError(error ?? "");
     if (error) return;
+    if (!text && files.length === 0) setDraftCycle(ticket.cycle);
     setFiles(next);
     if (rejected) { setOperation(null); setErrorText(""); failures.current = 0; }
   }
@@ -76,6 +78,7 @@ export function MessageComposer({ api, ticket, ready, checkSession, onSent, onRe
       validateMessage(message, next.ticketId);
       if (message.sender !== "client") throw new ApiError("UNEXPECTED_RESPONSE");
       onSent(message);
+      if (ticket.status === "waiting_client") onRefresh();
       setText("");
       setFiles([]);
       setOperation(null);
@@ -131,13 +134,14 @@ export function MessageComposer({ api, ticket, ready, checkSession, onSent, onRe
         disabled={locked || closed} error={invalid || rejected}
         helperText={invalid ? "Максимум 4000 знаков" : `${Array.from(text).length} / 4000`}
         onChange={event => {
+          if (!text && files.length === 0) setDraftCycle(ticket.cycle);
           setText(event.target.value);
           if (rejected) setFileError("");
           if (rejected) { setOperation(null); setErrorText(""); failures.current = 0; }
         }}
       />
       {!closed && stale && !busy ? (
-        <M3Button variant="outlined" disabled={!ready || waiting} onClick={() => { setOperation(null); setErrorText(""); failures.current = 0; }}>Использовать черновик</M3Button>
+        <M3Button variant="outlined" disabled={!ready || waiting} onClick={() => { setDraftCycle(ticket.cycle); setOperation(null); setErrorText(""); failures.current = 0; }}>Использовать черновик</M3Button>
       ) : (
         <M3Button variant="contained" fullWidth isLoading={busy} disabled={closed || !ready || waiting || rejected || !canSend} onClick={() => void send()}>
           {retry ? "Повторить отправку" : "Отправить"}

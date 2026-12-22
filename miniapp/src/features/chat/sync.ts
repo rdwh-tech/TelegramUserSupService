@@ -30,7 +30,7 @@ function validateTicket(ticket: ClientTicket, ticketId: string) {
       !Number.isInteger(ticket.ticketNumber) || ticket.ticketNumber < 1 ||
       !Number.isSafeInteger(ticket.cycle) || ticket.cycle < 1 ||
       !["new", "in_progress", "waiting_client", "closed"].includes(ticket.status) ||
-      !["l1", "l2"].includes(ticket.level) || typeof ticket.assigned !== "boolean") {
+      !["l1", "l2"].includes(ticket.level) || typeof ticket.assigned !== "boolean" || typeof ticket.canRate !== "boolean" || typeof ticket.canReopen !== "boolean") {
     throw new ApiError("UNEXPECTED_RESPONSE");
   }
 }
