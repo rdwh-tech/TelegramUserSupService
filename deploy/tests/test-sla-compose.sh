@@ -29,6 +29,9 @@ trap cleanup EXIT
 
 "${compose[@]}" up --detach --build --wait --wait-timeout 90 sla
 
+"${compose[@]}" exec -T rabbitmq wget -q -T 2 -O /dev/null http://127.0.0.1:15672/
+printf "Passed: RabbitMQ management listener is available\n"
+
 for migration in migrate sla-db-setup sla-migrate sla-broker-setup; do
     container="$("${compose[@]}" ps --all --quiet "$migration")"
     [[ "$(docker inspect --format '{{.State.Status}}:{{.State.ExitCode}}' "$container")" == exited:0 ]]
