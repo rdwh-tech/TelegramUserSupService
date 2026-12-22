@@ -23,6 +23,7 @@ const news: Announcement[] = [
 const exampleScenario = import.meta.env.VITE_MINIAPP_EXAMPLE_SCENARIO;
 let active = exampleScenario === "empty" || exampleScenario === "no-ticket" ? null : ticket;
 const creations = new Map<string, ClientTicket>();
+const uploadedFiles = new Map<string, File>();
 const sentMessages = new Map<string, { message: ClientMessage; payload: string }>();
 
 export const exampleFetch: typeof fetch = async (input, init) => {
@@ -82,21 +83,37 @@ export const exampleFetch: typeof fetch = async (input, init) => {
       const last = items.at(-1)?.seq ?? after ?? before ?? 0;
       return Response.json({ ticket: snapshot, items, hasOlder: records.some(record => record.seq < first), hasNewer: records.some(record => record.seq > last) });
     }
-    const data = init?.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(String(init?.body));
+    const form = init?.body instanceof FormData ? init.body : null;
+    const data = form ? Object.fromEntries(form) : JSON.parse(String(init?.body));
+    const files = form ? form.getAll("files") as File[] : [];
     const headers = new Headers(init?.headers);
     const key = headers.get("Idempotency-Key")!;
-    const payload = JSON.stringify([snapshot.id, data.cycle, data.text]);
+    const fileSignatures = await Promise.all(files.map(async file => {
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      return [file.name, file.type, file.size, Array.from(new Uint8Array(digest))];
+    }));
+    init?.signal?.throwIfAborted();
+    const payload = JSON.stringify([snapshot.id, data.cycle, data.text, fileSignatures]);
     const reject = (code: string) => Response.json({ error: { code, message: code, details: null, request_id: headers.get("X-Request-Id") } }, { status: 409 });
     const previous = sentMessages.get(key);
     if (previous) return previous.payload === payload ? Response.json(previous.message, { status: 201 }) : reject("IDEMPOTENCY_MISMATCH");
     if (snapshot.status === "closed") return reject("TICKET_CLOSED");
     if (Number(data.cycle) !== snapshot.cycle) return reject("STALE_CYCLE");
-    const result: ClientMessage = { ...message, id: crypto.randomUUID(), ticketId: snapshot.id, sender: "client", seq: Math.max(0, ...records.map(record => record.seq)) + 1, text: data.text ?? "", entities: [], createdAt: new Date().toISOString() };
+    const latestSent = [...sentMessages.values()].filter(sent => sent.message.ticketId === snapshot.id).map(sent => sent.message.seq);
+    const attachments = files.map(file => {
+      const id = crypto.randomUUID();
+      uploadedFiles.set(id, file);
+      return { id, fileName: file.name, fileSizeBytes: file.size, fileType: /\.(jpe?g|png|webp)$/i.test(file.name) ? "photo" as const : "document" as const, mimeType: file.type || "application/octet-stream" };
+    });
+    const result: ClientMessage = { ...message, attachments, id: crypto.randomUUID(), ticketId: snapshot.id, sender: "client", seq: Math.max(0, ...records.map(record => record.seq), ...latestSent) + 1, text: data.text ?? "", entities: [], createdAt: new Date().toISOString() };
     sentMessages.set(key, { message: result, payload });
     return Response.json(result, { status: 201 });
   }
   if (path.endsWith("/rating")) return Response.json({ score: JSON.parse(String(init?.body)).score, ratedAt: new Date().toISOString() }, { status: 201 });
   if (path.endsWith("/reopen")) return Response.json({ ...ticket, id: path.split("/")[2], cycle: JSON.parse(String(init?.body)).cycle + 1, status: "new", assigned: false });
-  if (path.endsWith("/file")) return new Response("Пример файла", { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="example.txt"' } });
+  if (path.endsWith("/file")) {
+    const file = uploadedFiles.get(path.split("/")[2]);
+    if (file) return new Response(await file.arrayBuffer(), { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}` } });
+  }
   return Response.json({ error: { code: "NOT_FOUND", message: "Not found", details: null, request_id: new Headers(init?.headers).get("X-Request-Id") } }, { status: 404 });
 };

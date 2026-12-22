@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Stack, TextField } from "@mui/material";
+import { Alert, LinearProgress, Stack, TextField, Typography } from "@mui/material";
 import { ApiError, recoveryDelay } from "../../api/errors";
 import type { MiniappApi } from "../../api/miniapp";
 import type { ClientMessage, ClientTicket } from "../../api/types";
 import { M3Button } from "../../ui/M3Button";
-import { createTextOperation, isValidMessageText, type TextOperation } from "./outbox";
+import { createFileOperation, createTextOperation, isValidMessageText, type TextOperation } from "./outbox";
+import { FILE_ACCEPT, validateFiles } from "../attachments/files";
+import { DraftAttachment } from "../attachments/AttachmentCard";
 import { validateMessage } from "./sync";
 
 interface MessageComposerProps {
@@ -20,6 +22,10 @@ interface MessageComposerProps {
 export function MessageComposer({ api, ticket, ready, checkSession, onSent, onRefresh, onBack }: MessageComposerProps) {
   const [text, setText] = useState("");
   const [operation, setOperation] = useState<TextOperation | null>(null);
+  const [files, setFiles] = useState<readonly File[]>([]);
+  const [fileError, setFileError] = useState("");
+  const [progress, setProgress] = useState<number | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [errorText, setErrorText] = useState("");
   const [waiting, setWaiting] = useState(false);
   const pending = useRef<AbortController | null>(null);
@@ -37,22 +43,41 @@ export function MessageComposer({ api, ticket, ready, checkSession, onSent, onRe
   const retry = operation?.state === "retry" && !stale;
   const rejected = operation?.state === "rejected";
   const locked = busy || retry || stale;
-  const invalid = text.length > 0 && !isValidMessageText(text);
+  const invalid = Array.from(text).length > 4000;
+  const canSend = !invalid && (files.length > 0 || isValidMessageText(text));
+
+  function updateFiles(next: readonly File[]) {
+    const error = next.length ? validateFiles(next) : null;
+    setFileError(error ?? "");
+    if (error) return;
+    setFiles(next);
+    if (rejected) { setOperation(null); setErrorText(""); failures.current = 0; }
+  }
 
   async function send() {
-    if (pending.current || waiting || closed || stale || rejected || !ready || !checkSession() || !isValidMessageText(text)) return;
-    const next = retry ? { ...operation, state: "sending" as const } : createTextOperation(ticket.id, ticket.cycle, text);
+    if (pending.current || waiting || closed || stale || rejected || !ready || !checkSession() || !canSend) return;
+    const next = retry ? { ...operation, state: "sending" as const } : files.length ? createFileOperation(ticket.id, ticket.cycle, files, text) : createTextOperation(ticket.id, ticket.cycle, text);
+    const attachments = next.files;
     const request = new AbortController();
     pending.current = request;
     setOperation(next);
     setErrorText("");
+    setFileError("");
+    setProgress(null);
     try {
-      const message = await api.miniSend(next.ticketId, { cycle: next.cycle, text: next.text }, { idempotencyKey: next.idempotencyKey, signal: request.signal });
+      const payload = attachments ? { cycle: next.cycle, files: attachments, ...(next.text ? { text: next.text } : {}) } : { cycle: next.cycle, text: next.text };
+      const message = await api.miniSend(next.ticketId, payload, {
+        idempotencyKey: next.idempotencyKey, signal: request.signal,
+        ...(attachments ? { onUploadProgress: (loaded: number, total: number | null) => {
+          if (!request.signal.aborted && pending.current === request) setProgress(total && total > 0 ? Math.min(100, Math.round(loaded / total * 100)) : null);
+        } } : {}),
+      });
       if (request.signal.aborted || !checkSession()) return;
       validateMessage(message, next.ticketId);
       if (message.sender !== "client") throw new ApiError("UNEXPECTED_RESPONSE");
       onSent(message);
       setText("");
+      setFiles([]);
       setOperation(null);
       failures.current = 0;
     } catch (error) {
@@ -67,7 +92,8 @@ export function MessageComposer({ api, ticket, ready, checkSession, onSent, onRe
         onRefresh();
       } else if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429) {
         setOperation({ ...next, state: "rejected" });
-        setErrorText(error.code === "IDEMPOTENCY_MISMATCH" ? "Повтор остановлен. Проверьте и исправьте текст сообщения." : "Сообщение отклонено. Проверьте и исправьте текст.");
+        setErrorText(attachments ? "Сообщение отклонено. Проверьте текст и вложения." : error.code === "IDEMPOTENCY_MISMATCH" ? "Повтор остановлен. Проверьте и исправьте текст сообщения." : "Сообщение отклонено. Проверьте и исправьте текст.");
+        if (attachments && [413, 422].includes(error.status)) setFileError("Проверьте размер и формат прикреплённых файлов.");
       } else {
         setOperation({ ...next, state: "retry" });
         setErrorText("Не удалось подтвердить отправку. Повторите отправку сообщения.");
@@ -81,10 +107,24 @@ export function MessageComposer({ api, ticket, ready, checkSession, onSent, onRe
     }
   }
 
-  if (closed && !text) return null;
+  if (closed && !text && !files.length) return null;
   return (
-    <Stack spacing={1}>
+    <Stack spacing={1} sx={{ flexShrink: 0, maxHeight: "50%", overflowY: "auto" }}>
       {errorText && <Alert severity="error">{errorText}</Alert>}
+      {fileError && <Alert severity="error">{fileError}</Alert>}
+      {files.map((file, index) => <DraftAttachment key={index + ":" + file.name} file={file} disabled={locked || closed} onRemove={() => updateFiles(files.filter((_, position) => position !== index))} />)}
+      {!closed && <>
+        <input ref={fileInput} type="file" multiple accept={FILE_ACCEPT} hidden aria-label="Выбрать файлы" disabled={locked} onChange={event => {
+          const selected = Array.from(event.target.files ?? []);
+          if (selected.length) updateFiles([...files, ...selected]);
+          event.target.value = "";
+        }} />
+        <M3Button variant="outlined" disabled={locked || files.length >= 5} onClick={() => fileInput.current?.click()}>Прикрепить файлы ({files.length}/5)</M3Button>
+      </>}
+      {busy && files.length > 0 && <>
+        <LinearProgress variant={progress === null ? "indeterminate" : "determinate"} value={progress ?? 0} aria-label="Прогресс загрузки файлов" />
+        <Typography variant="caption">{progress === null ? "Загрузка файлов…" : `Загрузка файлов: ${progress}%`}</Typography>
+      </>}
       {stale && <Alert severity="warning">Начался новый цикл обращения. Подтвердите использование черновика.</Alert>}
       <TextField
         label="Сообщение" multiline minRows={2} maxRows={4} fullWidth value={text}
@@ -92,13 +132,14 @@ export function MessageComposer({ api, ticket, ready, checkSession, onSent, onRe
         helperText={invalid ? "Максимум 4000 знаков" : `${Array.from(text).length} / 4000`}
         onChange={event => {
           setText(event.target.value);
+          if (rejected) setFileError("");
           if (rejected) { setOperation(null); setErrorText(""); failures.current = 0; }
         }}
       />
       {!closed && stale && !busy ? (
         <M3Button variant="outlined" disabled={!ready || waiting} onClick={() => { setOperation(null); setErrorText(""); failures.current = 0; }}>Использовать черновик</M3Button>
       ) : (
-        <M3Button variant="contained" fullWidth isLoading={busy} disabled={closed || !ready || waiting || rejected || !isValidMessageText(text)} onClick={() => void send()}>
+        <M3Button variant="contained" fullWidth isLoading={busy} disabled={closed || !ready || waiting || rejected || !canSend} onClick={() => void send()}>
           {retry ? "Повторить отправку" : "Отправить"}
         </M3Button>
       )}

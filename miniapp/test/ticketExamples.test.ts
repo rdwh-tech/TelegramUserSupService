@@ -54,3 +54,17 @@ it("returns the same sent message on retry and includes it exactly once in histo
   expect((await api.miniMessages(active.id)).items.filter(item => item.id === sent.id)).toEqual([sent]);
   await expect(api.miniSend(active.id, { ...payload, text: "Другой текст" }, options)).rejects.toMatchObject({ code: "IDEMPOTENCY_MISMATCH" });
 });
+
+
+it("stores uploaded files in order, returns original bytes and rejects a different payload on retry", async () => {
+  const { exampleFetch } = await import("../src/api/examples");
+  const api = createMiniappApi(createTransport({ getAccessToken: () => "example", getSignal: () => new AbortController().signal, clear: () => {} }, exampleFetch));
+  const active = (await api.miniHome()).active!;
+  const options = { idempotencyKey: crypto.randomUUID() };
+  const payload = { cycle: active.cycle, files: [new File(["first"], "first.txt"), new File(["second"], "second.pdf")] };
+  const sent = await api.miniSend(active.id, payload, options);
+  expect(sent.attachments.map(file => file.fileName)).toEqual(["first.txt", "second.pdf"]);
+  expect(await api.miniSend(active.id, payload, options)).toEqual(sent);
+  expect(await (await api.miniDownload(sent.attachments[0].id)).blob.text()).toBe("first");
+  await expect(api.miniSend(active.id, { ...payload, files: [new File(["other"], "first.txt"), payload.files[1]] }, options)).rejects.toMatchObject({ code: "IDEMPOTENCY_MISMATCH" });
+});

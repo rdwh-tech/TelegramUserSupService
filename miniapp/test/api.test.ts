@@ -58,6 +58,8 @@ describe("Mini App API", () => {
     const file = await api.miniDownload(uuid);
     expect(await file.blob.text()).toBe("file");
     expect(file.contentDisposition).toBe('attachment; filename="file.txt"');
+    expect(new Headers(fetcher.mock.calls[1][1]?.headers).get("Authorization")).toMatch(/^Bearer /);
+    expect(fetcher.mock.calls[1][0]).toBe(`/api/miniapp/v1/attachments/${uuid}/file`);
   });
 });
 

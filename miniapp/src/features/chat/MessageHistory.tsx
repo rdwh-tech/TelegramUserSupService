@@ -3,15 +3,19 @@ import { Box, Stack, Typography } from "@mui/material";
 import { M3Button } from "../../ui/M3Button";
 import { RichText } from "../../ui/RichText";
 import { LoadingState } from "../../ui/ScreenState";
+import { AttachmentCard } from "../attachments/AttachmentCard";
+import type { MiniappApi } from "../../api/miniapp";
 import type { ChatHistory } from "./history";
 
 interface MessageHistoryProps {
   history: ChatHistory;
   loading: boolean;
   onLoadOlder(): void;
+  api?: Pick<MiniappApi, "miniDownload">;
+  checkSession?(): boolean;
 }
 
-export function MessageHistory({ history, loading, onLoadOlder }: MessageHistoryProps) {
+export function MessageHistory({ history, loading, onLoadOlder, api, checkSession }: MessageHistoryProps) {
   const list = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ id: string; top: number; before: number | null } | null>(null);
   const previous = useRef({ loaded: false, last: null as string | null, atBottom: true });
@@ -59,7 +63,7 @@ export function MessageHistory({ history, loading, onLoadOlder }: MessageHistory
                   bgcolor: own ? theme => theme.palette.mode === "dark" ? `${theme.palette.primary.main}33` : theme.palette.primary.light : "background.paper",
                   color: own ? theme => theme.palette.mode === "dark" ? "#FFFFFF" : "#001A41" : "text.primary",
                   border: own ? "none" : "1px solid", borderColor: "divider", boxShadow: own ? "0 1px 3px rgba(0, 0, 0, 0.08)" : "0 1px 3px rgba(0, 0, 0, 0.04)", overflowWrap: "anywhere" }}>
-                  {message.attachments.map(file => <Typography key={file.id} variant="body2">{file.fileName}</Typography>)}
+                  {message.attachments.map(file => api && checkSession ? <AttachmentCard key={file.id} file={file} api={api} checkSession={checkSession} own={own} /> : <Typography key={file.id} variant="body2">{file.fileName}</Typography>)}
                   {message.text && <Typography component="div" variant="body2"><RichText text={message.text} entities={message.entities} /></Typography>}
                   <Typography variant="caption" color="text.secondary" component="div" sx={{ textAlign: "right", mt: 0.5 }}>{new Date(message.createdAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</Typography>
                 </Box>
